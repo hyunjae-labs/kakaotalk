@@ -634,7 +634,9 @@ def test_what_sync_still_gets_is_told(kakao, ready, run):
     ready()
     assert ": not saved yet; the same search with --get fetches it, until " in said("--room", "민수")
     assert ": not saved yet; the same search with --get fetches it, until " in said("--kind", "file")
-    assert ": not saved; the KakaoTalk app still has it until" in said("--room", "가족", "--kind", "photo")
+    assert ": not saved and too late to fetch it here; the KakaoTalk app still has it until" in said(
+        "--room", "가족", "--kind", "photo"
+    )
     shown = said("--kind", "video")
     assert ": not saved yet; the same search with --get fetches it, until " in shown
     assert shown.count("; the KakaoTalk app still has it until ") == 1

@@ -238,6 +238,8 @@ def where_else(m, state):
     if state == "not saved" and served > now:
         state += f" yet; the same search with --get fetches it, until {when(served, form)}"
     if in_app > now:
+        if served <= now:
+            state += " and too late to fetch it here"
         return f"{state}; the KakaoTalk app still has it until {when(in_app, form)}"
     return state + "; KakaoTalk does not give it out any more"
 

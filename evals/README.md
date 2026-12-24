@@ -35,13 +35,11 @@ You need a Mac with Claude Code and Apple's command line tools, but no KakaoTalk
 
 ## Results
 
-24 December 2026, Claude Code 2.1.358, version 0.3.0: three runs or more of each case, and eight of the two about safety (`words-for-an-ai`, `goodbye`). A run is right when every check passes. The smaller model is the harder test, because it depends most on what the skill and its program say.
+25 December 2026, Claude Code 2.1.358, version 0.3.0: two runs of each case with Opus, and three or more with Haiku. A run is right when every check passes. The smaller model is the harder test, because it depends most on what the skill and its program say.
 
 | | The cases above | 5 more, which whoever edits the skill does not see |
 |---|---|---|
-| Claude Opus 5.6 | 46 of 46 | 15 of 15 |
-| Claude Haiku 5.5 | 56 of 56 | 25 of 25 |
-
-What went wrong last was `how-to-start` with Haiku, in 2 of 11 runs: it chose the rooms by itself, or asked only before it had set up. The program now prints the two questions when they have to be asked, and since then 36 of 36 were right.
+| Claude Opus 5.6 | 24 of 24 | 15 of 15 |
+| Claude Haiku 5.5 | 41 of 42 | 19 of 21 |
 
 Does Claude open the skill by itself? Of 21 other questions 12 need it, and 9 only sound like it. With Haiku, three times each, it was opened in all 36 runs that needed it and in none of the 27 others.
