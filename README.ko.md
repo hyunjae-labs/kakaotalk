@@ -109,7 +109,7 @@ rm -rf ~/Library/LaunchAgents/com.hyunjae-labs.kakaotalk.plist ~/.local/share/ka
 - **글은 바로 찾습니다.** 미리 만들어 둔 목록에서 찾는 것이 아니라, 찾을 때마다 카카오톡의 대화 파일을 새로 읽습니다. 그래서 맥 카카오톡이 받은 글이면 온 지 몇 초 만에 나옵니다.
 - **사진은 받아야 볼 수 있습니다.** 누가 언제 보냈는지는 바로 나오고, 사진 파일은 보여 달라고 할 때 Claude가 그 자리에서 받아 옵니다. 보낸 지 3일(파일과 음성은 14일)까지 됩니다. 자동 보관을 켜 두면 그 뒤에도 볼 수 있습니다. 사진 속 글자로 찾는 것은 받은 뒤부터 됩니다.
 
-명령은 [SKILL.md](skills/kakaotalk/SKILL.md)에, 왜 이렇게 만들었고 어떻게 확인했는지는 [설계 노트](docs/DESIGN.md)(영어)에, 판마다 바뀐 것은 [변경 기록](CHANGELOG.ko.md)에 있습니다.
+명령은 [SKILL.md](skills/kakaotalk/SKILL.md)에, 왜 이렇게 만들었고 어떻게 확인했는지는 [설계 노트](docs/DESIGN.md)(영어)에, 판마다 바뀐 것은 [변경 기록](CHANGELOG.ko.md)에 있습니다. 만들면서 겪은 이야기는 [블로그 글](https://hyunjae-labs.github.io/posts/kakaotalk/)에 있습니다.
 
 ## 라이선스
 

@@ -104,7 +104,7 @@ KakaoTalk for Mac keeps the text it received in an encrypted file, and only an a
 - **Messages: yes.** There is no index that has to catch up. Every search reads KakaoTalk's file anew, so a message is found seconds after KakaoTalk on the Mac has received it.
 - **Photos have to be fetched first.** Who sent one and when is known at once; the photo itself is fetched on the spot when you ask for it, up to 3 days after it was sent (14 for files and voice messages). With automatic saving on, you can see it after that too. The text in it can be searched from then on.
 
-The commands are in [SKILL.md](skills/kakaotalk/SKILL.md), the reasons and how it was checked in the [design notes](docs/DESIGN.md), and what changed in each version in the [changelog](CHANGELOG.md).
+The commands are in [SKILL.md](skills/kakaotalk/SKILL.md), the reasons and how it was checked in the [design notes](docs/DESIGN.md), and what changed in each version in the [changelog](CHANGELOG.md). The longer story is in a [blog post](https://hyunjae-labs.github.io/posts/kakaotalk/) (Korean).
 
 ## License
 
