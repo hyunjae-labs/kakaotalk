@@ -1,0 +1,239 @@
+// Works KakaoTalk's window, through macOS's Accessibility: nothing else can send without a sign-in of its own.
+//   window rooms N                   the first N rooms of the list, as JSON: [{"title": ..., "last": ...}]
+//   window send ROW TITLE [FILE ...] open the room in that row of the list if it is still called so, and send the text from
+//                                    the input, then the files
+// Exit code 0: done. 1: nothing was sent, and why. 3: something went wrong after the first part was sent.
+// How the rows, the text field and the return key have to be used was learned from kmsg (github.com/channprj/kmsg, MIT).
+import AppKit
+import ApplicationServices
+
+func attr(_ e: AXUIElement, _ name: String) -> AnyObject? {
+    var value: AnyObject?
+    AXUIElementCopyAttributeValue(e, name as CFString, &value)
+    return value
+}
+func text(_ e: AXUIElement, _ name: String) -> String { attr(e, name) as? String ?? "" }
+func children(_ e: AXUIElement) -> [AXUIElement] { attr(e, "AXChildren") as? [AXUIElement] ?? [] }
+func element(_ e: AXUIElement, _ name: String) -> AXUIElement? {
+    guard let found = attr(e, name), CFGetTypeID(found) == AXUIElementGetTypeID() else { return nil }
+    return (found as! AXUIElement)
+}
+func isRole(_ e: AXUIElement, _ role: String) -> Bool { text(e, "AXRole") == role }
+@discardableResult func press(_ e: AXUIElement) -> Bool { AXUIElementPerformAction(e, "AXPress" as CFString) == .success }
+@discardableResult func set(_ e: AXUIElement, _ name: String, _ value: CFTypeRef) -> Bool {
+    AXUIElementSetAttributeValue(e, name as CFString, value) == .success
+}
+/// All elements of a role below this one; the rows of a list are not looked into.
+func all(_ role: String, in top: AXUIElement, depth: Int = 6) -> [AXUIElement] {
+    guard depth > 0 else { return [] }
+    return children(top).flatMap { child -> [AXUIElement] in
+        if isRole(child, role) { return [child] }
+        return isRole(child, "AXRow") || isRole(child, "AXCell") ? [] : all(role, in: child, depth: depth - 1)
+    }
+}
+func wait<T>(_ seconds: Double, for found: () -> T?) -> T? {
+    let end = Date().addingTimeInterval(seconds)
+    repeat {
+        if let it = found() { return it }
+        usleep(100_000)
+    } while Date() < end
+    return nil
+}
+var sentSomething = false
+func fail(_ why: String) -> Never {
+    print(why)
+    exit(sentSomething ? 3 : 1)
+}
+
+let asked = CommandLine.arguments
+guard AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) else {
+    fail(
+        "macOS has to be told once that this may use KakaoTalk's window: the user has to turn on the program that Claude runs "
+            + "in (Terminal, iTerm or Claude) in System Settings > Privacy & Security > Accessibility. Then send again"
+    )
+}
+guard let kakao = NSRunningApplication.runningApplications(withBundleIdentifier: "com.kakao.KakaoTalkMac").first else {
+    fail("KakaoTalk is not running")
+}
+let app = AXUIElementCreateApplication(kakao.processIdentifier)
+AXUIElementSetMessagingTimeout(app, 5)
+func windows() -> [AXUIElement] { attr(app, "AXWindows") as? [AXUIElement] ?? [] }
+func isMain(_ w: AXUIElement) -> Bool { text(w, "AXIdentifier") == "Main Window" }
+
+/// The main window with the list of rooms. It may be closed, on another tab, or show only what was searched.
+func list() -> AXUIElement {
+    if !windows().contains(where: isMain) {
+        let open = Process()
+        open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        open.arguments = ["-a", "KakaoTalk"]
+        try? open.run()
+        open.waitUntilExit()
+    }
+    guard let main = wait(5, for: { windows().first(where: isMain) }) else {
+        fail("KakaoTalk shows no window with the rooms: it may be signed out or locked")
+    }
+    for field in children(main) where isRole(field, "AXTextField") && !text(field, "AXValue").isEmpty {
+        if let clear = children(field).last { press(clear) }  // an earlier search hides all other rooms
+        usleep(400_000)
+    }
+    func onRooms() -> AXUIElement? {
+        // only this tab has the list of folders above the rooms
+        all("AXList", in: main, depth: 3).isEmpty ? nil : all("AXTable", in: main, depth: 3).first
+    }
+    for tab in ["chatrooms", "friends", "chatrooms"] {
+        if let table = onRooms() { return table }
+        if let button = children(main).first(where: { text($0, "AXIdentifier") == tab }) { press(button) }
+        usleep(700_000)
+    }
+    guard let table = onRooms() else { fail("KakaoTalk does not show the list of rooms") }
+    return table
+}
+func rows(_ table: AXUIElement) -> [AXUIElement] { attr(table, "AXRows") as? [AXUIElement] ?? [] }
+func room(_ row: AXUIElement) -> (title: String, last: String) {
+    let parts = children(row).flatMap(children)
+    let title = parts.first { isRole($0, "AXStaticText") && text($0, "AXIdentifier") != "Count Label" }
+    let last = parts.filter { isRole($0, "AXScrollArea") }.flatMap(children).first { isRole($0, "AXTextArea") }
+    return (title.map { text($0, "AXValue") } ?? "", last.map { text($0, "AXValue") } ?? "")
+}
+
+if asked.count == 3, asked[1] == "rooms", let most = Int(asked[2]) {
+    let shown = rows(list()).prefix(most).map { row -> [String: String] in
+        let (title, last) = room(row)
+        return ["title": title, "last": last]
+    }
+    print(String(data: try JSONSerialization.data(withJSONObject: shown), encoding: .utf8)!)
+    exit(0)
+}
+guard asked.count >= 4, asked[1] == "send", let number = Int(asked[2]) else { fail("window: not a command") }
+let title = asked[3], files = asked.dropFirst(4).map { URL(fileURLWithPath: $0) }
+let message = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""
+
+let front = NSWorkspace.shared.frontmostApplication
+func returnKey() {
+    for down in [true, false] {
+        CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: down)?.postToPid(kakao.processIdentifier)
+        usleep(30_000)
+    }
+}
+func toFront(_ window: AXUIElement) {
+    kakao.activate(options: [])
+    set(app, "AXFrontmost", kCFBooleanTrue)
+    AXUIElementPerformAction(window, "AXRaise" as CFString)
+    usleep(300_000)
+}
+
+// 1. The room. A new message may have moved it in the list since that was read.
+let table = list(), before = windows()
+let near = rows(table).enumerated().filter { abs($0.offset - number) <= 15 }.map(\.element)
+let fits = near.filter { room($0).title == title }
+guard fits.count == 1 else { fail("the room moved in KakaoTalk's list in the meantime: send again") }
+if let main = before.first(where: isMain) { toFront(main) }
+guard set(fits[0], "AXSelected", kCFBooleanTrue) || set(table, "AXSelectedRows", [fits[0]] as CFArray) else {
+    fail("the room could not be chosen in KakaoTalk's list")
+}
+set(table, "AXFocused", kCFBooleanTrue)
+usleep(150_000)
+guard room(fits[0]).title == title else { fail("the room moved in KakaoTalk's list in the meantime: send again") }
+returnKey()
+
+/// The list calls the room with oneself and open chats by a word and their name; and one without a name by its members.
+func belongs(_ window: AXUIElement) -> Bool {
+    let name = text(window, "AXTitle")
+    return !name.isEmpty && (name == title || title.components(separatedBy: ", ").dropFirst().joined(separator: ", ") == name)
+}
+let opened = wait(8) { () -> AXUIElement? in
+    let chats = windows().filter { !isMain($0) }
+    return chats.first { w in belongs(w) && !before.contains { CFEqual($0, w) } } ?? chats.first(where: belongs)
+}
+guard let chat = opened else {
+    let others = windows().filter { w in !isMain(w) && !before.contains { CFEqual($0, w) } }
+    others.compactMap { element($0, "AXCloseButton") }.forEach { press($0) }
+    fail(others.isEmpty ? "the room did not open: something may lie over KakaoTalk" : "another room opened, and was closed")
+}
+let wasOpen = before.contains { CFEqual($0, chat) }
+
+func leave() {
+    if !wasOpen, let close = element(chat, "AXCloseButton") { press(close) }
+    if let front, front.processIdentifier != kakao.processIdentifier { front.activate(options: []) }
+}
+func giveUp(_ why: String) -> Never {
+    leave()
+    fail(why)
+}
+
+// 2. The text goes in as a whole, so its line breaks do not send it.
+guard let input = wait(4, for: { all("AXTextArea", in: chat).last { attr($0, "AXEnabled") as? Bool ?? true } }) else {
+    giveUp("this room takes no messages")
+}
+let left = text(input, "AXValue")
+guard left.isEmpty else { giveUp("something that the user has not sent yet is in the text field of this room") }
+toFront(chat)
+set(input, "AXFocused", kCFBooleanTrue)
+if !message.isEmpty {
+    guard set(input, "AXValue", message as CFString), wait(2, for: { text(input, "AXValue") == message ? true : nil }) != nil else {
+        set(input, "AXValue", "" as CFString)
+        giveUp("the text could not be put into KakaoTalk")
+    }
+    returnKey()
+    sentSomething = true
+    if wait(1.5, for: { text(input, "AXValue").isEmpty ? true : nil }) == nil {
+        let names = ["전송", "Send", "送信"]
+        if let send = all("AXButton", in: chat).first(where: { names.contains(text($0, "AXTitle")) }) { press(send) }
+        if wait(2, for: { text(input, "AXValue").isEmpty ? true : nil }) == nil {
+            set(input, "AXValue", "" as CFString)
+            sentSomething = false
+            giveUp("KakaoTalk did not take the text: it was taken out of the field again")
+        }
+    }
+}
+
+// 3. Files go in like something copied in Finder; KakaoTalk then asks in a sheet.
+func pasteItem() -> AXUIElement? {
+    guard let bar = element(app, "AXMenuBar") else { return nil }
+    return children(bar).flatMap(children).flatMap(children).first {
+        text($0, "AXMenuItemCmdChar").uppercased() == "V" && (attr($0, "AXMenuItemCmdModifiers") as? Int ?? 0) == 0
+    }
+}
+if !files.isEmpty {
+    let board = NSPasteboard.general
+    let kept = (board.pasteboardItems ?? []).map { old -> NSPasteboardItem in
+        let copy = NSPasteboardItem()
+        for type in old.types { if let data = old.data(forType: type) { copy.setData(data, forType: type) } }
+        return copy
+    }
+    func giveBack() {
+        board.clearContents()
+        if !kept.isEmpty { board.writeObjects(kept) }
+    }
+    func isPhoto(_ url: URL) -> Bool { NSImage(contentsOf: url) != nil && url.pathExtension.lowercased() != "pdf" }
+    let photos = files.filter(isPhoto), others = files.filter { !isPhoto($0) }
+    for group in (photos.isEmpty ? [] : [photos]) + others.map({ [$0] }) {
+        toFront(chat)
+        set(input, "AXFocused", kCFBooleanTrue)
+        board.clearContents()
+        board.writeObjects(group.map { $0 as NSURL })
+        guard let paste = pasteItem(), press(paste) else { giveBack(); giveUp("KakaoTalk's menu could not be used") }
+        func sheet() -> AXUIElement? { children(chat).first { isRole($0, "AXSheet") } }
+        guard let question = wait(8, for: sheet) else {
+            giveBack()
+            set(input, "AXValue", "" as CFString)
+            giveUp("KakaoTalk did not take the file \(group[0].lastPathComponent)")
+        }
+        let buttons = all("AXButton", in: question), cancel = ["취소", "Cancel", "キャンセル"]
+        let send = element(question, "AXDefaultButton")
+            ?? buttons.first { text($0, "AXTitle").contains(String(group.count)) && !cancel.contains(text($0, "AXTitle")) }
+        guard let send else {
+            buttons.first { cancel.contains(text($0, "AXTitle")) }.map { _ = press($0) }
+            giveBack()
+            giveUp("KakaoTalk asked something unexpected about the file, and it was cancelled")
+        }
+        press(send)
+        sentSomething = true
+        if wait(30, for: { sheet() == nil ? true : nil }) == nil { giveBack(); giveUp("KakaoTalk still asks about the file") }
+        usleep(500_000)
+    }
+    giveBack()
+    usleep(1_500_000)  // the upload begins before the chat is closed
+}
+leave()
+print("done")

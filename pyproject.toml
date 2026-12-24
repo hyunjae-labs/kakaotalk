@@ -1,0 +1,15 @@
+# Lint and test settings. The plugin itself needs only the Python of Apple's command line tools (3.9). The tests also
+# need the sqlcipher command, to make a database like KakaoTalk's.
+[tool.ruff]
+line-length = 120
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "B", "I", "UP"]
+ignore = ["UP031", "UP032"]
+
+[tool.ruff.lint.pycodestyle]
+max-line-length = 150
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,29 @@
+name: test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+        arch: [arm64, x86_64]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install sqlcipher # only the tests need it: to make a database like KakaoTalk's
+      # with the Python that users have; as x86_64, everything that is compiled is made for Intel too
+      - run: arch -${{ matrix.arch }} /usr/bin/python3 -m venv venv && arch -${{ matrix.arch }} venv/bin/pip install -q pytest
+      - run: arch -${{ matrix.arch }} venv/bin/python -m pytest -q
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/ruff-action@v3
+      - run: ruff format --check .

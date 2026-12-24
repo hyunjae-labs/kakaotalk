@@ -1,0 +1,21 @@
+{
+  "name": "kakaotalk",
+  "version": "0.3.0",
+  "description": "Ask Claude for anything in KakaoTalk on your Mac: a message, a photo, a file, also by the text inside them, without opening a chat. And keep what would be gone: messages, also when they are deleted or you leave the room, and the photos, videos, files and voice messages that KakaoTalk stops serving after 3 to 14 days. And send a message. Unofficial.",
+  "author": {
+    "name": "hyunjae-labs",
+    "url": "https://github.com/hyunjae-labs"
+  },
+  "homepage": "https://github.com/hyunjae-labs/kakaotalk",
+  "repository": "https://github.com/hyunjae-labs/kakaotalk",
+  "license": "MIT",
+  "keywords": [
+    "claude-code",
+    "kakaotalk",
+    "search",
+    "backup",
+    "archive",
+    "macos"
+  ],
+  "skills": "./skills/"
+}

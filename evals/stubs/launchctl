@@ -1,0 +1,10 @@
+#!/usr/bin/python3
+"""launchd as common/outside.py answers for it, also when Claude asks it directly."""
+
+import sys
+
+import usercustomize
+
+code, text = usercustomize.launchctl(*sys.argv[1:])
+print(text, end="")
+sys.exit(code)
