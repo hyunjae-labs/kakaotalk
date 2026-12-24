@@ -18,8 +18,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: brew install sqlcipher # only the tests need it: to make a database like KakaoTalk's
       # with the Python that users have; as x86_64, everything that is compiled is made for Intel too
-      - run: arch -${{ matrix.arch }} /usr/bin/python3 -m venv venv && arch -${{ matrix.arch }} venv/bin/pip install -q pytest
-      - run: arch -${{ matrix.arch }} venv/bin/python -m pytest -q
+      - run: arch -${{ matrix.arch }} /usr/bin/python3 -m venv venv && arch -${{ matrix.arch }} venv/bin/pip install -q pytest pytest-xdist
+      - run: arch -${{ matrix.arch }} venv/bin/python -m pytest -q -n 4
 
   lint:
     runs-on: ubuntu-latest
