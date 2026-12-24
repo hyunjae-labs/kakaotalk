@@ -65,13 +65,13 @@ Read with macOS's Vision, on the Mac. Of the words a person could read, it found
 
 ## How it was checked
 
-- **Tests.** 383 of them run the real commands against a made-up KakaoTalk: a database encrypted like the real one, and a stand-in for the file server. They pass with the Python that comes with Apple's tools (3.9), with a newer one (3.13), and as a program for Intel.
+- **Tests.** 383 of them run the real commands against a made-up KakaoTalk: a database encrypted like the real one, and a stand-in for the file server. They pass with the Python that comes with Apple's tools (3.9), with a newer one (3.13), and as a program for Intel. GitHub runs them on macOS 15 and 26.
 - **Do the tests notice a mistake?** 443 small mistakes were put into the code, one at a time. The tests noticed all of them but one, which has a test now.
 - **A real account.** On a copy of 800,000 messages, 20 searches found the same messages, in the same order and with the same files, as an older version that read the file with SQLCipher itself. Everyday searches then showed what the made-up KakaoTalk of the tests did not have yet: KakaoTalk's own notes, and the marks where messages are missing.
 - **The real launchd.** The daily run was turned on, took over a new version, was killed and came back, and was taken away with nothing left of it. A small disk was filled to the last byte during a run: no half file stayed, and everything was saved once there was space again.
 - **Gemini** reviewed the code eight times. What it found was looked up in the code first; most of it was real. What was real is mended and has a test now; for the last points another agent wrote the tests first.
 - **The skill.** 12 tasks in a user's words and 5 more that whoever edits the skill does not see, with a large and a small model. What the small one got wrong led to several changes above. The scores are in [evals/README.md](../evals/README.md).
-- **Not tried yet:** an Intel Mac, macOS 13 to 15 (only its SQLite, 3.39, with which everything is found as well), and a Mac without Apple's command line tools.
+- **Not tried yet:** a real KakaoTalk on an Intel Mac or on macOS 13 to 15 (of 13 only its SQLite, 3.39, with which everything is found as well), and a Mac without Apple's command line tools.
 
 ## Not done on purpose
 

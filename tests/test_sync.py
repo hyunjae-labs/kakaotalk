@@ -200,8 +200,8 @@ def test_what_was_kept_before_the_choice_changed_is_missed_all_the_same(kakao, r
     assert [*archive.load()["past"], archive.load()] == choices, "that was no change"
 
 
-def test_what_failed_is_not_missed_once_it_is_not_kept_any_more(kakao, ready, run):
-    logs = [kakao.media(room, kind, PNG, ago=3 * DAY - 2) for room, kind in ((101, 2), (102, 2), (101, 3))]
+def test_what_failed_is_not_missed_once_it_is_not_kept_any_more(kakao, ready, run, monkeypatch):
+    logs = [kakao.media(room, kind, PNG, ago=3 * DAY - 60) for room, kind in ((101, 2), (102, 2), (101, 3))]
     kakao.files.clear()
     ready()
     out = run("sync")[1]
@@ -209,7 +209,8 @@ def test_what_failed_is_not_missed_once_it_is_not_kept_any_more(kakao, ready, ru
     run("config", "--except", "가족", "--video", "off")
     assert run("sync")[1].count("1 failed") == 1 and list(items()) == logs[:1]
     run("config", "--add", "가족")
-    archive.time.sleep(2.1)
+    clock = time.time
+    monkeypatch.setattr(time, "time", lambda: clock() + 61)
     assert "2 missed" in run("sync")[1], "from the family it was kept again when it expired"
     assert {log: i["status"] for log, i in items().items()} == dict.fromkeys(logs[:2], "missed")
 

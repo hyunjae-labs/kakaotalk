@@ -895,8 +895,8 @@ def script(tmp_path, monkeypatch):
 TIDY = """
 import signal, sys, time
 signal.signal(signal.SIGTERM, lambda *_: sys.exit())
-print(sys.argv[1:], sys.flags.isolated, flush=True)
 try:
+    print(sys.argv[1:], sys.flags.isolated, flush=True)
     time.sleep(60)
     print("nobody told it to end", flush=True)
 finally:
