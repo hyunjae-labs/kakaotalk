@@ -5,7 +5,6 @@
 //                                    its last message has to be the same as well), and send the text from the input, then the
 //                                    files. NAME: what its window may be called instead of TITLE
 // Exit code 0: done. 1: nothing was sent, and why. 3: something went wrong after the first part was sent.
-// How the rows, the text field and the return key have to be used was learned from kmsg (github.com/channprj/kmsg, MIT).
 import AppKit
 import ApplicationServices
 

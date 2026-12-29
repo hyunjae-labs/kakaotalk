@@ -97,7 +97,7 @@ What was saved stays in `~/.local/share/kakaotalk`: photos and files in folders,
 
 ![KakaoTalk's servers, its database on the Mac, the archive folder and Claude](docs/how-en.png)
 
-KakaoTalk for Mac keeps the text it received in an encrypted file, and only an address for each photo or file. This tool opens a copy of that file to search it, copies what is new in it, and fetches the photos and files while their addresses still work. The key is worked out each time from your account number and this Mac's hardware id, and is never stored. To send, it works KakaoTalk's window, in a way learned from [kmsg](https://github.com/channprj/kmsg) (MIT). How the key is made was first described by [blluv](https://gist.github.com/blluv/8418e3ef4f4aa86004657ea524f2de14).
+KakaoTalk for Mac keeps the text it received in an encrypted file, and only an address for each photo or file. This tool opens a copy of that file to search it, copies what is new in it, and fetches the photos and files while their addresses still work. The key is worked out each time from your account number and this Mac's hardware id, and is never stored. To send, it works KakaoTalk's window. How the key is made was first described by [blluv](https://gist.github.com/blluv/8418e3ef4f4aa86004657ea524f2de14).
 
 **Does it find what has just come in?**
 
