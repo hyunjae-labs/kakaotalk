@@ -140,8 +140,10 @@ def test_status_knows_the_rooms_before_anything_was_saved(kakao, ready, run):
     kakao.sql(f"INSERT INTO NTChatMessage VALUES(101,{10**17},1,10,{kakao.now - 9000},'could not be sent',NULL,0);")
     run("config", "--add", "민수", "--add", "가족")
     code, out, _ = run("status")
-    newest = archive.time.strftime("%Y-%m-%d %H:%M", archive.time.localtime(kakao.now - 7200))
-    assert code == 0 and f"Search works. KakaoTalk's messages on this Mac: {newest[:10]} to {newest}\n" in out
+    oldest, newest = (
+        archive.time.strftime("%Y-%m-%d %H:%M", archive.time.localtime(kakao.now - ago)) for ago in (9000, 7200)
+    )  # midnight can lie between the two
+    assert code == 0 and f"Search works. KakaoTalk's messages on this Mac: {oldest[:10]} to {newest}\n" in out
     assert "Rooms: 민수😀, 가족\n" in out and "Saved: nothing yet" in out
 
 
