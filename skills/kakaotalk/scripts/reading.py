@@ -149,7 +149,8 @@ class Texts:
         self.rows, self.alike = {}, {}  # alike: which messages fit a word although nobody wrote it (see looks.py)
         for r in store.all("SELECT * FROM texts WHERE text!='' OR things!=''"):
             text = unicodedata.normalize("NFC", " ".join(r["text"].split()))
-            names = set(re.split(r"[ _]", r["things"])) | set(r["things"].split())
+            things = r["things"].split()  # macOS writes `ice_cream`
+            names = {*re.split(r"[ _]", r["things"]), *things, *(t.replace("_", " ") for t in things)}
             self.rows[r["chat_id"], r["log_id"], r["idx"]] = (text, text.casefold(), names)
 
     def where(self, key, words):

@@ -19,7 +19,7 @@ import reading
 from common import HOME, Problem, one_line, when
 from daily import behind, trouble
 from kakao_db import ids, lit
-from messages import COLUMNS, EVERY, LEFT, WRITTEN
+from messages import COLUMNS, EVERY, LEFT, UNSENT, WRITTEN
 
 # what is shown of a message without text; 26 is an answer to another one
 WORDLESS = {**kakao_db.KINDS, **dict.fromkeys((6, 12, 20, 25, 26), "emoticon")}
@@ -324,11 +324,22 @@ def fetch_now(db, config, store, names, rooms, shown, near):
     """`--get`: what the messages that will be shown have with them. Returns why some did not come."""
     pairs_of = [beside(h, near) for h in shown]
     wanted = {(m["chat"], m["log"]) for own, close in pairs_of for m in own or close if not (m["gone"] or m["deleted"])}
-    with archive.only_one(60):
-        errors = archive.get(db, config, store, names, rooms, wanted)
-        with contextlib.suppress(Problem, OSError, subprocess.SubprocessError):  # they are here all the same
-            reading.read_new(store)
-    return errors
+    try:
+        with archive.only_one(60):
+            errors = archive.get(db, config, store, names, rooms, wanted)
+            with contextlib.suppress(Problem, OSError, subprocess.SubprocessError):  # they are here all the same
+                reading.read_new(store)
+        return errors
+    except Problem as e:  # the first `sync` can take an hour: what was found is shown all the same
+        here = {(r["chat_id"], r["log_id"]) for r in store.all("SELECT * FROM items WHERE status='saved'")}
+        served = {
+            (m["chat"], m["log"])
+            for own, close in pairs_of
+            for m in own or close
+            if m["at"] + archive.SERVED[kakao_db.KINDS[m["type"]]] > time.time()
+        }
+        left = len((wanted & served) - here)
+        return {f"{e}. Search again when that is over": left} if left else {}
 
 
 # ---- the command -----------------------------------------------------------------------------------------------------
@@ -415,7 +426,8 @@ def cmd_search(a):
         text = one_line(m["text"]) or WORDLESS.get(m["type"], "")
         if not a.full:
             text = snippet(text, every, 60 if a.around else 80)
-        state = ", ".join(["deleted"] * m["deleted"] + ["only in the archive"] * (m["gone"] and not why))
+        marks = {"not sent": m["log"] == UNSENT, "deleted": m["deleted"], "only in the archive": m["gone"] and not why}
+        state = ", ".join(mark for mark, true in marks.items() if true)
         print(f"{mark}{when(m['at'])} {where}: {text}{f' ({state})' if state else ''}")
 
     def photos(h):

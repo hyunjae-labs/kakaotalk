@@ -1,7 +1,9 @@
 // Works KakaoTalk's window, through macOS's Accessibility: nothing else can send without a sign-in of its own.
 //   window rooms N                   the first N rooms of the list, as JSON: [{"title": ..., "last": ...}]
-//   window send ROW TITLE [FILE ...] open the room in that row of the list if it is still called so, and send the text from
-//                                    the input, then the files
+//   window send name|last ROW TITLE LAST NAME [FILE ...]
+//                                    open the room in that row of the list if it is still called so (`last`: others are too, so
+//                                    its last message has to be the same as well), and send the text from the input, then the
+//                                    files. NAME: what its window may be called instead of TITLE
 // Exit code 0: done. 1: nothing was sent, and why. 3: something went wrong after the first part was sent.
 // How the rows, the text field and the return key have to be used was learned from kmsg (github.com/channprj/kmsg, MIT).
 import AppKit
@@ -96,6 +98,25 @@ func room(_ row: AXUIElement) -> (title: String, last: String) {
     return (title.map { text($0, "AXValue") } ?? "", last.map { text($0, "AXValue") } ?? "")
 }
 
+// ---- which one it is: only words and numbers, so the tests can try it without KakaoTalk
+/// The row of the room. A new message may have moved it in the list since that was read, but not far.
+func rowOf(_ rooms: [(title: String, last: String)], near number: Int, title: String, last: String, byLast: Bool) -> Int? {
+    let fits = rooms.indices.filter {
+        abs($0 - number) <= 15 && rooms[$0].title == title && (!byLast || rooms[$0].last == last)
+    }
+    return fits.count == 1 ? fits[0] : nil
+}
+/// The window of the room, after the return key. A new one takes a moment, and one that was open before can be of another
+/// room with the same name: it is the right one only if nothing new came, no other fits, and it came to the front by this.
+func chatOf(_ chats: [(name: String, isNew: Bool, cameToFront: Bool)], names: [String], waited: Bool) -> Int? {
+    let fits = chats.indices.filter { !chats[$0].name.isEmpty && names.contains(chats[$0].name) }
+    let new = fits.filter { chats[$0].isNew }
+    if !new.isEmpty { return new.count == 1 ? new[0] : nil }
+    guard waited, !chats.contains(where: { $0.isNew }), fits.count == 1, chats[fits[0]].cameToFront else { return nil }
+    return fits[0]
+}
+// ---- end of that
+
 if asked.count == 3, asked[1] == "rooms", let most = Int(asked[2]) {
     let shown = rows(list()).prefix(most).map { row -> [String: String] in
         let (title, last) = room(row)
@@ -104,8 +125,11 @@ if asked.count == 3, asked[1] == "rooms", let most = Int(asked[2]) {
     print(String(data: try JSONSerialization.data(withJSONObject: shown), encoding: .utf8)!)
     exit(0)
 }
-guard asked.count >= 4, asked[1] == "send", let number = Int(asked[2]) else { fail("window: not a command") }
-let title = asked[3], files = asked.dropFirst(4).map { URL(fileURLWithPath: $0) }
+guard asked.count >= 7, asked[1] == "send", ["name", "last"].contains(asked[2]), let number = Int(asked[3]) else {
+    fail("window: not a command")
+}
+let byLast = asked[2] == "last", title = asked[4], last = asked[5], names = [title, asked[6]]
+let files = asked.dropFirst(7).map { URL(fileURLWithPath: $0) }
 let message = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""
 
 let front = NSWorkspace.shared.frontmostApplication
@@ -122,33 +146,45 @@ func toFront(_ window: AXUIElement) {
     usleep(300_000)
 }
 
-// 1. The room. A new message may have moved it in the list since that was read.
+// 1. The room.
+let moved = "the room moved in KakaoTalk's list in the meantime: send again"
 let table = list(), before = windows()
-let near = rows(table).enumerated().filter { abs($0.offset - number) <= 15 }.map(\.element)
-let fits = near.filter { room($0).title == title }
-guard fits.count == 1 else { fail("the room moved in KakaoTalk's list in the meantime: send again") }
+let near = Array(rows(table).prefix(max(0, number) + 16)), first = max(0, number - 15)
+guard first < near.count,
+    let place = rowOf(near[first...].map(room), near: number - first, title: title, last: last, byLast: byLast)
+else { fail(moved) }
+let row = near[first + place]
 if let main = before.first(where: isMain) { toFront(main) }
-guard set(fits[0], "AXSelected", kCFBooleanTrue) || set(table, "AXSelectedRows", [fits[0]] as CFArray) else {
+guard set(row, "AXSelected", kCFBooleanTrue) || set(table, "AXSelectedRows", [row] as CFArray) else {
     fail("the room could not be chosen in KakaoTalk's list")
 }
 set(table, "AXFocused", kCFBooleanTrue)
 usleep(150_000)
-guard room(fits[0]).title == title else { fail("the room moved in KakaoTalk's list in the meantime: send again") }
+guard rowOf([room(row)], near: 0, title: title, last: last, byLast: byLast) != nil else { fail(moved) }
+let inFront = element(app, "AXFocusedWindow")
 returnKey()
 
-/// The list calls the room with oneself and open chats by a word and their name; and one without a name by its members.
-func belongs(_ window: AXUIElement) -> Bool {
-    let name = text(window, "AXTitle")
-    return !name.isEmpty && (name == title || title.components(separatedBy: ", ").dropFirst().joined(separator: ", ") == name)
+/// The windows of chats. A hint that KakaoTalk shows over its list counts as a window too, but cannot be closed.
+func chatWindows() -> [AXUIElement] { windows().filter { !isMain($0) && element($0, "AXCloseButton") != nil } }
+func opened(waited: Bool) -> AXUIElement? {
+    let chats = chatWindows(), focused = element(app, "AXFocusedWindow")
+    let shown = chats.map { w -> (name: String, isNew: Bool, cameToFront: Bool) in
+        let cameToFront = focused.map { CFEqual($0, w) } ?? false && !(inFront.map { CFEqual($0, w) } ?? true)
+        return (text(w, "AXTitle"), !before.contains { CFEqual($0, w) }, cameToFront)
+    }
+    return chatOf(shown, names: names, waited: waited).map { chats[$0] }
 }
-let opened = wait(8) { () -> AXUIElement? in
-    let chats = windows().filter { !isMain($0) }
-    return chats.first { w in belongs(w) && !before.contains { CFEqual($0, w) } } ?? chats.first(where: belongs)
-}
-guard let chat = opened else {
-    let others = windows().filter { w in !isMain(w) && !before.contains { CFEqual($0, w) } }
+let sameNameOpen = before.contains { !isMain($0) && names.contains(text($0, "AXTitle")) }
+guard let chat = wait(sameNameOpen ? 3 : 8, for: { opened(waited: false) }) ?? opened(waited: true) else {
+    let others = chatWindows().filter { w in !before.contains { CFEqual($0, w) } }
     others.compactMap { element($0, "AXCloseButton") }.forEach { press($0) }
-    fail(others.isEmpty ? "the room did not open: something may lie over KakaoTalk" : "another room opened, and was closed")
+    if !others.isEmpty { fail("another room opened, and was closed") }
+    fail(
+        sameNameOpen
+            ? "a chat with this name was open already, and it is not certain that it is the right one: the user has to close "
+                + "that chat's window. Then send again"
+            : "the room did not open: something may lie over KakaoTalk"
+    )
 }
 let wasOpen = before.contains { CFEqual($0, chat) }
 

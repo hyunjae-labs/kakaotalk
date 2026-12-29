@@ -535,11 +535,16 @@ def runs_already(job):
 
 def end_job():
     """Take the job away, and wait until its program has ended (see `ExitTimeOut`)."""
-    launchctl("bootout", JOB)
+    done = launchctl("bootout", JOB)
     for _ in range(60):
         if launchctl("print", JOB).returncode:
             break
         time.sleep(0.5)
+    else:  # without its file nobody would watch it any more
+        raise Problem(
+            "launchd did not end the automatic run (from a sandbox it never does), so it is still on and nothing was "
+            f"deleted: {done.stderr.strip()}"
+        )
     with contextlib.suppress(FileNotFoundError):
         os.remove(PLIST)
 
@@ -581,6 +586,7 @@ def cmd_auto(a):
             plistlib.dump(job, f)
         done = launchctl("bootstrap", f"gui/{os.getuid()}", PLIST)
         if done.returncode:
+            os.remove(PLIST)  # or it would count as on, and launchd would start it at the next login
             raise Problem(f"launchd did not take the job (from a sandbox it never does): {done.stderr.strip()}")
     for _ in range(120):  # until it is known what macOS says
         now = state()

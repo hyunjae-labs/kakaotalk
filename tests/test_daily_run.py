@@ -255,10 +255,12 @@ def test_no_run_meets_half_a_copy(turned_on, plugin, run, monkeypatch):
 def launchd(ready, programs, monkeypatch):
     """A launchd that starts the stand-in, which got the answer `answer` from macOS (None: not yet; "": it cannot start)."""
     ready()
-    made = SimpleNamespace(asked=[], answer=True, running=None, ending=0, jobs=[])
+    made = SimpleNamespace(asked=[], answer=True, running=None, ending=0, jobs=[], refuses="")
 
     def launchctl(what, *args):
         made.asked.append(what)
+        if made.refuses == what:
+            return SimpleNamespace(returncode=1, stdout="", stderr="Operation not permitted")
         if what == "bootout" and made.running:
             made.running.kill()
             made.running.wait()
@@ -321,6 +323,20 @@ def test_what_macos_says_is_told_when_it_is_turned_on(kakao, launchd, run):
         code, out, _ = run("auto", "on")
         assert code == 1 and said in out and "saving is on" not in out
         assert kakao.told == (["on"] if launchd.answer is None else [])
+
+
+def test_what_launchd_refuses_is_told_as_it_is(launchd, run):
+    launchd.refuses = "bootstrap"
+    code, _, err = run("auto", "on")
+    assert code == 2 and "did not take the job" in err and not os.path.exists(daily.PLIST)
+    assert "Automatic: off" in run("status")[1] and "!" not in run("status")[1]
+    launchd.refuses = ""
+    assert run("auto", "on")[0] == 0
+    launchd.refuses = "bootout"
+    for command in (("auto", "off"), ("uninstall",)):
+        code, out, err = run(*command)
+        assert code == 2 and not out and "still on" in err and "Operation not permitted" in err
+        assert os.path.exists(daily.PLIST) and os.path.exists(daily.APP_DIR), "it goes on, and is watched"
 
 
 def test_an_old_job_is_replaced(launchd, turned_on, run):

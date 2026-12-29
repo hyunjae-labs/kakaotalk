@@ -188,7 +188,28 @@ def test_what_could_not_be_sent_is_not_kept(kakao, ready, run):
     ready()
     kakao.sql(f"INSERT INTO NTChatMessage VALUES(101,{2**63 - 1},1,{ME},{kakao.now},'못 보낸 말',NULL,0);")
     run("sync")
-    assert list(kept().values()) == ["안녕"] and said(run, "못 보낸") == ["민수😀 · me: 못 보낸 말"]
+    assert list(kept().values()) == ["안녕"] and said(run, "못 보낸") == ["민수😀 · me: 못 보낸 말 (not sent)"]
+
+
+def test_an_old_one_that_could_not_be_sent_does_not_make_a_room_old(kakao, ready, run):
+    kakao.send(102, 1, "저녁 먹자", ago=60)
+    kakao.send(101, 1, "안녕", ago=9 * DAY)
+    ready()
+    kakao.sql(f"INSERT INTO NTChatMessage VALUES(102,{2**63 - 1},1,{ME},{kakao.now - 90 * DAY},'못 보낸 말',NULL,0);")
+    first = run("rooms")[1].splitlines()[0]
+    assert "가족" in first and time.strftime("%Y-%m-%d", time.localtime(kakao.now - 60)) in first
+
+
+def test_a_photo_that_was_only_asked_for_is_found_after_its_message_is_gone(kakao, ready, run, monkeypatch):
+    """Without automatic saving no `sync` ever notes the message, the room and the sender."""
+    kakao.media(102, 2, photo("여권번호 M123"), ago=9000, by=YUNA)
+    ready()
+    archive.save({k: v for k, v in archive.load().items() if k != "rooms"})
+    run("search", "--room", "가족", "--kind", "photo", "--get")
+    leave(kakao, monkeypatch, 102)
+    out = lines(run, "여권번호")
+    assert "가족 (gone) · 유나" in out[1] and out[2].startswith("    saved: photos/")
+    assert "(gone)" in run("rooms", "가족")[1] and "등산 모임" not in str(archive.Store().all("SELECT name FROM rooms"))
 
 
 @pytest.mark.parametrize("text", ["all", "off"])

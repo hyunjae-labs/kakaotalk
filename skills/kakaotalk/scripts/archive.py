@@ -600,6 +600,9 @@ def get(db, config, store, names, rooms, wanted):
                 errors[one_line(f"{type(e).__name__}: {e}")[:200]] += 1
     finally:
         remove_parts()
+    # no `sync` may ever do this: without automatic saving there is none
+    here = {r["chat_id"] for r in store.all("SELECT DISTINCT chat_id FROM items WHERE status='saved'")}
+    messages.remember(store, [r for r in rooms if r.id in here], names)
     return errors
 
 

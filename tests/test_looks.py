@@ -31,6 +31,9 @@ def texts(run, *command):
         ("연락처", "01000001234"),
         ("phone", "가게는 02-123-4567"),
         ("번호", "010 0000 1234"),
+        ("전화번호", "+82 10-0000-1234"),
+        ("연락처", "+821000001234"),
+        ("phone number", "+82-2-123-4567"),
         ("번호", "들판은행 620-17-0055832"),
     ],
 )
@@ -138,6 +141,18 @@ def test_a_room_that_is_gone_can_be_forgotten_too(kakao, ready, run, monkeypatch
     kakao.file().rename(kakao.file().with_name("away"))
     code, out, _ = run("forget", "등산")
     assert code == 0 and not saved() and "KakaoTalk itself" not in out, "nobody knows what it has"
+
+
+def test_a_forgotten_room_stays_away_when_kakaotalk_could_not_be_read(kakao, ready, run):
+    kakao.send(102, 1, "아무도 모르는 비밀")
+    kakao.send(101, 1, "안녕")
+    ready()
+    run("sync")
+    kakao.file().rename(kakao.file().with_name("away"))
+    assert "not kept any more" in run("forget", "가족")[1] and archive.load()["rooms"]["except"] == [102]
+    kakao.file().with_name("away").rename(kakao.file())
+    run("sync")
+    assert not archive.Store().all("SELECT 1 FROM messages WHERE chatId=102")
 
 
 def test_the_text_of_a_photo_goes_with_it(kakao, ready, run):

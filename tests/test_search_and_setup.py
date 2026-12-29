@@ -674,6 +674,20 @@ def test_a_photo_is_fetched_when_it_is_asked_for(kakao, ready, run):
     assert "1 could not be fetched: OSError: the network is down" in out and len(saved()) == 2
 
 
+def test_what_is_found_is_shown_while_a_sync_is_running(kakao, ready, run, monkeypatch):
+    kakao.media(101, 2, PNG, ago=9000)
+    ready()
+    run("sync")
+    kakao.media(101, 2, PNG + b"new", ago=50)
+    kakao.media(101, 2, PNG + b"too late", ago=4 * DAY)
+    kakao.write()
+    monkeypatch.setattr(archive.time, "sleep", lambda seconds: None)
+    with archive.only_one():
+        code, out, err = run("search", "--room", "민수", "--kind", "photo", "--get")
+    assert (code, err) == (0, "") and "3 found" in out and "    saved: photos/" in out
+    assert "1 could not be fetched: another sync is running right now. Search again when that is over" in out
+
+
 def test_setup_finds_the_account(kakao, run):
     kakao.write()
     kakao.signed_in(7654321, ACCOUNT)

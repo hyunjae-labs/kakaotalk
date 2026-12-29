@@ -140,7 +140,7 @@ def test_misread_spaces_and_other_ways_to_write_the_same_letters():
     class Rows:
         def all(self, _):
             names = ("chat_id", "log_id", "idx", "text", "things")
-            return [dict(zip(names, (1, 2, 0, "등산회 모임 안 내문\nCafé MENU", "")))]
+            return [dict(zip(names, (1, 2, 0, "등산회 모임 안 내문\nCafé MENU", "ice_cream pizza")))]
 
     found = reading.Texts(Rows())
     assert found.messages(["안내문"]) == [], "a short word has to be there as it is"
@@ -148,6 +148,7 @@ def test_misread_spaces_and_other_ways_to_write_the_same_letters():
     assert found.where(key, ["없는말", "모임안내문"]) == (4, "") and found.where(key, ["회모임 안내"]) == (2, "")
     for word in ("CAFÉ menu", "등산회"):
         assert found.messages([unicodedata.normalize("NFD", word)]) == [(1, 2)], "the way macOS writes file names"
+    assert found.messages(["ice cream"]) == found.messages(["ice_cream"]) == found.messages(["Cream"]) == [(1, 2)]
     assert found.where(key, ["없는말"]) is None and found.where((9, 9, 0), ["모임"]) is None
 
 

@@ -1,10 +1,13 @@
 """Sending. KakaoTalk's window is played by the tests; what arrived is looked up in the made-up KakaoTalk."""
 
 import json
+import re
+import subprocess
 
 import pytest
 import sending
-from conftest import ME, MINSU
+from conftest import ME, MINSU, ROOMS, SCRIPTS, YUNA
+from kakao_db import Room, plain
 
 
 @pytest.fixture
@@ -18,16 +21,17 @@ def window(kakao, ready, monkeypatch):
         if command[0] == "rooms":
             kakao.shown = [{"title": t, "last": m} for _, t, m in kakao.titles]
             return 0, json.dumps(kakao.shown + [{"title": f"방 {n}", "last": ""} for n in range(9)])
-        room = kakao.titles[int(command[1])]
-        assert command[0] == "send" and command[2] == room[1]
+        what, kakao.how, row, title, last, kakao.called, *files = command
+        room = kakao.titles[int(row)]
+        assert what == "send" and (title, last) == room[1:]
         if kakao.refuses:
             return 1, kakao.refuses
-        kakao.sent_to.append((room[0], text, *command[3:]))
+        kakao.sent_to.append((room[0], text, *files))
         for _ in range(kakao.arrives):
             if text:
                 kakao.send(room[0], 1, text, ago=0, by=ME)
-            if len(command) > 3:
-                kakao.send(room[0], 27, "사진 2장", ago=0, by=ME, imageUrls=["a"] * len(command[3:]))
+            if files:
+                kakao.send(room[0], 27, "사진 2장", ago=0, by=ME, imageUrls=["a"] * len(files))
         kakao.write()
         return 0, "done"
 
@@ -63,6 +67,7 @@ def test_when_it_is_not_clear_who_is_meant_nothing_is_sent(window, run, monkeypa
     window.send(101, 1, "안녕", ago=50, by=MINSU)
     window.write()
     assert run("send", "민수", "나야")[0] == 0 and window.sent_to == [(101, "나야")], "told apart by the last message"
+    assert window.how == "last", "and window.swift has to look at that again"
     window.sent_to.clear()
     window.titles = [(5, "민수네", "")]
     assert run("send", "민수", "나야")[0] == 2 and not window.sent_to
@@ -88,11 +93,110 @@ def test_photos_and_files(window, run, tmp_path):
     assert code == 1 and "NOT CONFIRMED" in out and "0 of 1" in out
 
 
-def test_how_the_window_calls_a_room():
-    def one(name, last, *chats):  # which of these
-        return [chats[i][0] for i in sending.the_one([{"title": t, "last": m} for _, t, m in chats], name, last)]
+PEOPLE = {plain(n) for n in ("민수", "영희", "유나", "태오", "솔이", "엄마", "아버지", "하나")}
 
-    assert one("나와의 채팅", "", (1, "나와의 채팅, 하나", ""), (2, "하나", "")) == [1]
-    assert one("등산 모임", "", (1, "오픈채팅, 등산 모임", ""), (2, "등산 모임 임원", "")) == [1]
-    assert one("민수, 유나", "가자", (1, "유나, 민수, 태오", "가자"), (2, "유나, 민수, 솔이", "싫어")) == [1]
-    assert one("엄마", "", (1, "엄마, 아버지", "")) == [], "a room with somebody else in it"
+
+def one(room, last, *chats, others=()):
+    """Which of these chats is the room. `others`: more rooms that KakaoTalk has: (name, last message, kind)."""
+    rooms = [Room(100 + n, kind, name, 0) for n, (name, _, kind) in enumerate(others)]
+    ends = {1: last, **{100 + n: end for n, (_, end, _) in enumerate(others)}}
+    shown = [{"title": t, "last": m} for _, t, m in chats]
+    return [chats[i][0] for i in sending.the_one(shown, room, [room, *rooms], ends, PEOPLE)[0]]
+
+
+def test_how_the_window_calls_a_room():
+    oneself, hiking = Room(1, "normal", "나와의 채팅", 0), Room(1, "open", "등산 모임", 0)
+    group = Room(1, "normal", "민수, 유나", 0)
+    assert one(oneself, "", (1, "나와의 채팅, 하나", ""), (2, "하나", "")) == [1]
+    assert one(hiking, "", (1, "오픈채팅, 등산 모임", ""), (2, "등산 모임 임원", "")) == [1]
+    assert one(hiking, "", (1, "Open Chat, 등산 모임", "")) == [1], "KakaoTalk in another language"
+    assert one(group, "가자", (1, "유나, 민수, 태오", "가자"), (2, "유나, 민수, 솔이", "싫어")) == [1]
+    assert one(group, "", (1, "민수, 유나", "가자"), others=[("민수", "", "normal")]) == [1]
+    assert one(Room(1, "normal", "엄마", 0), "", (1, "엄마, 아버지", "")) == [], "a room with somebody else in it"
+
+
+def test_a_namesake_is_not_taken_for_the_one_that_is_meant():
+    minsu = Room(1, "normal", "민수", 0)
+    assert one(minsu, "네", (2, "영희, 민수", "네")) == [], "a group, and Minsu is one of it"
+    assert one(minsu, "네", (2, "민수", "아니")) == [2], "nobody else can be called so"
+    namesake = [("민수", "아니", "normal")]
+    assert one(minsu, "네", (2, "민수", "아니"), others=namesake) == [], "the one that is meant is further down"
+    assert one(minsu, "네", (2, "민수", "아니"), (1, "민수", "네"), others=namesake) == [1]
+    assert one(minsu, "네", (2, "민수", "네"), others=[("민수", "네", "normal")]) == [], "both end with the same"
+    assert one(minsu, "", (2, "민수", ""), others=[("민수", "", "normal")]) == []
+    group = Room(1, "normal", "민수, 유나", 0)
+    assert one(group, "네", (2, "유나, 민수, 솔이", "네"), others=[("민수, 유나, 솔이", "네", "normal")]) == []
+    stranger = Room(1, "open", "민수", 0)
+    assert one(stranger, "네", (2, "누군가, 민수", "아니"), others=[("민수", "아니", "normal")]) == []
+
+
+def test_a_namesake_further_down_gets_nothing(window, run, monkeypatch):
+    monkeypatch.setitem(ROOMS, 108, (0, 0, "민수", 0, []))
+    window.send(101, 1, "안녕", ago=5000, by=MINSU)
+    window.send(108, 1, "회의 자료", ago=50, by=YUNA)
+    window.write()
+    window.titles = [(108, "민수", "회의 자료"), (102, "가족", "")]
+    assert 'in quotes like "#1' in run("send", "민수", "나야")[2], "a shell takes a bare # for a comment"
+    code, _, err = run("send", "#101", "나야")
+    assert code == 2 and not window.sent_to
+    assert "not certain which room" in err and "nothing was sent" in err and "give the friend" in err
+    window.titles += [(101, "민수", "안녕")]
+    assert run("send", "#101", "나야")[0] == 0 and window.sent_to == [(101, "나야")]
+
+
+def test_the_last_message_is_not_a_note_of_kakaotalk(window, run, monkeypatch):
+    """Who left, or a call: the window goes on showing what was written before."""
+    monkeypatch.setitem(ROOMS, 108, (0, 0, "민수", 0, []))
+    window.send(101, 1, "안녕", ago=50)
+    window.send(101, 0, '{"feedType": 2}', ago=40)
+    window.write()
+    window.titles = [(101, "민수", "안녕")]
+    assert run("send", "#101", "나야")[0] == 0 and window.sent_to == [(101, "나야")]
+
+
+def test_nothing_is_sent_to_a_room_without_a_name(window, run, monkeypatch):
+    monkeypatch.setitem(ROOMS, 108, (1, 0, "", 0, []))
+    window.send(108, 1, "네", ago=50)
+    window.write()
+    window.titles = [(102, "가족", "네")]
+    code, _, err = run("send", "#108", "나야")
+    assert code == 2 and not window.sent_to and "has no name" in err
+
+
+def test_the_window_of_an_open_chat_is_called_without_the_word(window, run):
+    window.titles = [(103, "오픈채팅, 등산 모임", "")]
+    assert run("send", "등산", "나야")[0] == 0 and (window.how, window.called) == ("name", "등산 모임")
+
+
+def test_what_window_swift_chooses(tmp_path):
+    """The part of it that only compares, without KakaoTalk."""
+    source = (SCRIPTS / "window.swift").read_text()
+    pure = re.search(r"// ---- which one it is.*?// ---- end of that", source, re.S)[0]
+    (tmp_path / "main.swift").write_text(
+        pure
+        + """
+        let two = [("가족", ""), ("민수", "네"), ("유나", ""), ("민수", "아니")]
+        func row(_ title: String, _ last: String, _ byLast: Bool, near: Int = 3) -> Int? {
+            rowOf(two, near: near, title: title, last: last, byLast: byLast)
+        }
+        precondition(row("민수", "아니", true) == 3 && row("민수", "네", true) == 1, "namesakes close together")
+        precondition(row("민수", "아니", false) == nil && row("민수", "새 말", true) == nil)
+        precondition(row("유나", "새 말", false) == 2 && row("유나", "", false, near: 18) == nil)
+        func chat(_ chats: [(String, Bool, Bool)], _ waited: Bool) -> Int? {
+            chatOf(chats.map { (name: $0.0, isNew: $0.1, cameToFront: $0.2) }, names: ["영희, 민수"], waited: waited)
+        }
+        precondition(chat([("영희, 민수", false, true)], false) == nil, "the new one may still come")
+        precondition(chat([("영희, 민수", false, false), ("영희, 민수", true, true)], false) == 1)
+        precondition(chat([("영희, 민수", false, true)], true) == 0)
+        precondition(chat([("영희, 민수", false, false)], true) == nil, "nobody asked for that one")
+        precondition(chat([("영희, 민수", false, true), ("영희, 민수", false, false)], true) == nil)
+        precondition(chat([("영희, 민수", false, true), ("가족", true, false)], true) == nil)
+        precondition(chat([("민수", true, true)], true) == nil && chat([("", true, true)], true) == nil)
+        """
+    )
+    made = subprocess.run(
+        ["/usr/bin/swiftc", "-o", tmp_path / "t", tmp_path / "main.swift"], capture_output=True, text=True
+    )
+    assert not made.returncode, made.stderr
+    done = subprocess.run([tmp_path / "t"], capture_output=True, text=True)
+    assert not done.returncode, done.stderr

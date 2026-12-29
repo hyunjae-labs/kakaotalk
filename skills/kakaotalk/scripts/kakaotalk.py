@@ -172,7 +172,10 @@ def cmd_forget(a):
     with archive.only_one(60):
         with archive.open_all(config, store) as (db, _, why):
             found = kakao_db.rooms(db, kakao_db.people(db)[0])
-        room = kakao_db.pick_room(found + messages.gone_rooms(store, found), a.room)
+        gone = messages.gone_rooms(store, found)
+        if why:  # it is not known which are gone, so none may be taken for one that cannot come back
+            gone = [r._replace(gone=None) for r in gone]
+        room = kakao_db.pick_room(found + gone, a.room)
         if not room.gone and "rooms" in config and archive.wants(config, room):
             # or the next run would copy it all again
             archive.choose(config, rooms=archive.changed_rule(config["rooms"], [], [room.id]))

@@ -347,9 +347,8 @@ def rooms(db, names, latest=False):
     last = {}
     if latest:
         for r in db.query(
-            "SELECT m.chatId id,m.sentAt at FROM NTChatMessage m JOIN "
-            f"(SELECT chatId c,max(logId) l FROM NTChatMessage WHERE type%{DELETED} NOT IN {ids(NOTES)} GROUP BY chatId) n "
-            "ON m.chatId=n.c AND m.logId=n.l;"
+            # not by the highest number: one that could not be sent has that, whenever it was written
+            f"SELECT chatId id,max(sentAt) at FROM NTChatMessage WHERE type%{DELETED} NOT IN {ids(NOTES)} GROUP BY chatId;"
         ):
             last[r["id"]] = r["at"]
     title = {
@@ -403,6 +402,6 @@ def pick_room(all_rooms, text):
         raise Problem(f'no room is called "{text}": see `rooms`')
     shown = "\n".join(f"  #{r.id}  {r.kind}{' (gone)' if r.gone else ''}  {r.name}" for r in fits[:8])
     raise Problem(
-        f'{len(fits)} rooms fit "{text}": use the #number of the one that is meant (`rooms "{text}"` also shows when each '
-        f"was used last)\n{shown}"
+        f'{len(fits)} rooms fit "{text}": use the number of the one that is meant, in quotes like "#{fits[0].id}" '
+        f'(`rooms "{text}"` also shows when each was used last)\n{shown}'
     )

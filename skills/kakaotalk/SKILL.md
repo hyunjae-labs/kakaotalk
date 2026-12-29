@@ -27,11 +27,12 @@ kakao rooms [NAME]                 # rooms, the latest conversation first
 - A photo without text can be found by the English name of what it shows: `"피자|pizza"`. About half of the photos have a name that helps; earrings and passports, for example, have none. Otherwise list the photos of that room and those days with `--kind photo` and look at them.
 - `near it, 13:44 민수: saved: …` was sent within five minutes of the message above it. It may belong to it or not: look.
 - Lines at the top that start with `!` mean that saving has stopped, or that KakaoTalk could not be read and only the archive was searched: tell the user, and do what they say. Lines at the end that say that KakaoTalk is not running, has received nothing or lacks messages mean that what the user asks about may be missing here: say so with the answer.
-- ROOM is a name, a part that fits only one room, or the `#number` that `rooms` shows.
+- ROOM is a name, a part that fits only one room, or the number that `rooms` shows, in quotes: `"#123456"`. Without them the shell takes the `#` and all that follows for a comment.
 - `saved: photos/...` is a file in the archive folder: open it with Read to see it, and show the user the picture, not the path (with a tool that sends files if you have one, else `open "<file>"`, always between double quotes).
 - `not saved yet`: nothing is saved by itself unless the user turned that on. To show them the photo or file, repeat the search with `--get`, narrowed to what they mean (`--room`, `--kind`, `--limit`): it is fetched on the spot. "Just now" (`방금`) is the latest one, but look at its time: if that is not just now, the new one has not reached this Mac yet, so say that instead. "Earlier" (`아까`) can be any of today's: show them with their times.
 - Not saved otherwise: the result says whether only the KakaoTalk app still has it (the user should save it there before that day), or that it is gone.
 - `(deleted)` after a message: it was deleted for everyone, by its sender or the host of an open chat, and its words are still on this Mac. Always say so when you pass it on. It may have been a mistake: look at what was sent instead. Asked what somebody deleted, list the messages of those days (`--since`, `--limit 50`) in that room (`--room`) or by that person (their name as the word), and look for the mark. Of an emoticon or an unsaved photo nothing is left: the first line only counts these.
+- `(not sent)` after a message: the user wrote it, but KakaoTalk could not send it, so nobody has got it.
 - `(only in the archive)`: KakaoTalk on this Mac does not have the message any more, for example because the user left the room. `(gone)` after a room says the same of the room. Calls, and who joined or left a room, are not shown at all.
 
 ## Send a message
@@ -46,6 +47,7 @@ kakao send ROOM "TEXT"             # `-` for TEXT reads it from the input, for q
 - One message, not several: line breaks go inside it.
 - It works KakaoTalk's window for a moment (up to a minute for a room that was quiet for long), so the Mac has to be unlocked, and what was unread in that chat is marked as read.
 - `Sent to …` means that KakaoTalk has the message. `NOT CONFIRMED` means it may or may not have gone: say so, and do not try again before the user has looked.
+- If it is not certain which room in the window is meant, because others have the same name, nothing is sent and the message says what the user can do. Do not send it to another room instead.
 - The first time, macOS asks whether the program that Claude runs in may control this computer (Accessibility). The user has to turn it on in System Settings; then send again.
 
 ## Set up

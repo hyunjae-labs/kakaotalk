@@ -51,25 +51,54 @@ def open_again():
     time.sleep(8)
 
 
-def the_one(chats, name, last):
-    """The row of the room in the window: by its name, and if several are called so, by its last message. The window puts a
-    word for the kind of room before some names (`오픈채팅, …`), and calls a room without a name by all its members, in any
-    order."""
+OPEN = "오픈채팅"  # the word that the window puts before the name of an open chat, when KakaoTalk is in Korean
 
-    def called(chat):
+
+def short(room, title, people, rival=False):
+    """What follows the word before a name: `오픈채팅, …`, `나와의 채팅, …`. "" if this room is not called in that way. In
+    another language the word is not known, but it is not somebody's name: `영희, 민수` is a group, and never Minsu alone.
+    `rival`: whether it may be this room; for a group, KakaoTalk's database may lack the name that comes first."""
+    first, _, rest = title.partition(", ")
+    if kakao_db.ONESELF in (first, room.name):
+        return rest if first == room.name else ""
+    if first == OPEN:
+        return rest if room.kind != "normal" else ""
+    return rest if (room.kind != "normal" or rival) and kakao_db.plain(first) not in people else ""
+
+
+def called(room, title, people, rival=False):
+    """Whether the window can call this room so."""
+    if room.name == kakao_db.ONESELF:  # there the user's own name follows
+        return title.partition(", ")[0] == room.name
+    names = (kakao_db.plain(title), kakao_db.plain(short(room, title, people, rival)))
+    return bool(room.name) and kakao_db.plain(room.name) in names
+
+
+def has_members(room, title):
+    """The window calls a room without a name by all its members, in any order; the database gives us the first four."""
+    return ", " in room.name and set(room.name.split(", ")) <= set(title.split(", "))
+
+
+def the_one(chats, room, rooms, last, people):
+    """The rows of the window that are this room, and whether its last message had to tell. By the name alone only if no
+    other room can be called so, because the other one may be further down in the list than was read, or up here instead of
+    the one that is meant. `last`: the last message of each room, by number."""
+
+    def same_end(r, chat):
+        return bool(last.get(r.id)) and one_line(chat["last"])[:20] == last[r.id][:20]
+
+    sure, told = [], []
+    for i, chat in enumerate(chats):
         title = one_line(chat["title"])
-        if name == kakao_db.ONESELF:  # there the user's own name follows
-            return title.partition(", ")[0] == name
-        return kakao_db.plain(name) in (kakao_db.plain(title), kakao_db.plain(title.partition(", ")[2]))
-
-    def same_end(chat):
-        return bool(last) and one_line(chat["last"])[:20] == last[:20]
-
-    fits = [i for i, c in enumerate(chats) if called(c)]
-    if not fits and ", " in name:
-        names = set(name.split(", "))
-        fits = [i for i, c in enumerate(chats) if names <= set(one_line(c["title"]).split(", ")) and same_end(c)]
-    return fits if len(fits) < 2 else [i for i in fits if same_end(chats[i])]
+        by_name = called(room, title, people)
+        if not (by_name or has_members(room, title)):
+            continue
+        rivals = [r for r in rooms if r.id != room.id and (called(r, title, people, True) or has_members(r, title))]
+        if by_name and not rivals:
+            sure.append(i)
+        if same_end(room, chat) and not any(same_end(r, chat) for r in rivals):
+            told.append(i)
+    return (sure, False) if len(sure) == 1 else (told, True)
 
 
 def written(config, room, after, me):
@@ -95,12 +124,20 @@ def cmd_send(a):
     config = archive.load()
     with archive.open_db(config) as db:
         names, me = kakao_db.people(db)
-        found = kakao_db.rooms(db, names)
+        found, people = kakao_db.rooms(db, names), {kakao_db.plain(name) for name in names.values()}
         room = kakao_db.pick_room(found, a.room)
-        last = db.query(
-            f"SELECT logId log,message text FROM NTChatMessage WHERE chatId={room.id} "
-            f"AND logId<{messages.UNSENT} ORDER BY logId DESC LIMIT 1;"
+        if not room.name:
+            raise Problem(
+                "this room has no name, so it cannot be told apart in KakaoTalk's window: nothing was sent. The user can "
+                "send it in KakaoTalk, or give the room a name there; then send again"
+            )
+        sent = f"FROM NTChatMessage WHERE logId<{messages.UNSENT}"
+        after = db.query(f"SELECT max(logId) log {sent} AND chatId={room.id};")[0]["log"] or 0
+        # who came or left is not what the window shows of a room
+        ends = db.query(
+            f"SELECT chatId id,substr(message,1,200) text,max(logId) {sent} AND {messages.WRITTEN} GROUP BY chatId;"
         )
+        last = {r["id"]: one_line(r["text"]) for r in ends}
     if not kakaotalk_runs():
         raise Problem("KakaoTalk is not running: open it (`open -a KakaoTalk`), then send again")
     if locked():
@@ -110,21 +147,27 @@ def cmd_send(a):
         if len(chats) < min(5, len(found)):
             open_again()
             chats = listed(most)
-        if fits := the_one(chats, room.name, one_line(last[0]["text"]) if last else ""):
+        fits, by_last = the_one(chats, room, found, last, people)
+        if fits:
             break
     if len(fits) != 1:
         raise Problem(
-            f"{len(fits)} rooms in KakaoTalk's window fit {room.name}: nothing was sent. The user has to send it"
+            f"it is not certain which room in KakaoTalk's window is {room.name}, because another one can be called so too, or "
+            "none is called so: nothing was sent. The user can send it in KakaoTalk, or give the friend or the room a name "
+            "there that no other has; then send again"
         )
     what = " and ".join([f'"{one_line(text)}"'] * bool(text) + [os.path.basename(f) for f in files])
     if a.dry_run:
         print(f"Would send to {room.name} (nothing was sent): {what}")
         return 0
-    code, said = window("send", str(fits[0]), chats[fits[0]]["title"], *files, text=text, seconds=100 + 30 * len(files))
+    chat = chats[fits[0]]
+    how = ["last" if by_last else "name", str(fits[0]), chat["title"], chat["last"]]
+    how.append(short(room, chat["title"], people) or chat["title"])
+    code, said = window("send", *how, *files, text=text, seconds=100 + 30 * len(files))
     if code == 1:
         raise Problem(f"nothing was sent: {said}")
     for _ in range(40 if files else 10):  # KakaoTalk's own messages are what counts; a file has to be uploaded first
-        texts, n = written(config, room, last[0]["log"] if last else 0, me)
+        texts, n = written(config, room, after, me)
         if (not text or one_line(text) in texts) and n >= len(files):
             break
         time.sleep(1)

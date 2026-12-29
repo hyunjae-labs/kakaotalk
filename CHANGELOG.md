@@ -2,6 +2,31 @@
 
 [한국어](CHANGELOG.ko.md)
 
+## [0.3.1] - 2026-12-29
+
+**A message is sent only when it is certain which room is meant.**
+
+### What was wrong
+
+When two rooms could have the same name, for example two friends called 민수 or a group without a name that 민수 is in, a message could go to the wrong one.
+
+### How it is fixed
+
+- Every room that could have the name is compared, also those further down in the list and those whose chat is open. If it stays uncertain, nothing is sent and you are told what to do, for example to give the friend a name that no other has.
+- Two rooms with the same name close together in the list, and rooms where the last thing was a call or somebody leaving, no longer stop the sending for no reason.
+
+### Also fixed
+
+- A message that KakaoTalk could not send is marked `(not sent)` in the search, and no longer gives its room an old date.
+- A photo fetched with `--get` is still found after KakaoTalk has dropped its message. While a sync is running, the search shows what it found.
+- `forget` keeps a room from being saved again, also when KakaoTalk cannot be read at that moment. If you were signed out when you used it, use it once more.
+- Automatic saving is reported as off only when it is, and a failed `auto on` leaves nothing behind.
+- Photos are found by names of two words, such as `ice cream`, and phone numbers with `+82` are recognised.
+
+### How to update
+
+`claude plugin marketplace update clauder`, then `claude plugin update kakaotalk@clauder`, and restart the open sessions.
+
 ## [0.3.0] - 2026-12-25
 
 **The first public version: find anything in KakaoTalk on your Mac, send messages, and if you want keep everything before it is gone.**
