@@ -1,0 +1,29 @@
+name: retry
+
+# GitHub sometimes has no Mac free for a job and gives it up after 15 minutes, before anything ran. Such jobs are started
+# again, up to three times. A job in which something did run and failed is left as it is.
+on:
+  workflow_run:
+    workflows: [test]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  no-mac:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+    steps:
+      - run: |
+          bad='.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")'
+          ran=$(gh api "$RUN/jobs" --jq "[$bad | select((.runner_name // \"\") != \"\")] | length")
+          never=$(gh api "$RUN/jobs" --jq "[$bad | select((.runner_name // \"\") == \"\")] | length")
+          echo "failed after a start: $ran, never got a Mac: $never"
+          if [ "$ran" = 0 ] && [ "$never" != 0 ]; then
+            sleep 600 # a Mac may be free by then
+            gh api -X POST "$RUN/rerun-failed-jobs"
+          fi
