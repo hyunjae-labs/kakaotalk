@@ -19,7 +19,7 @@ import reading
 from common import HOME, Problem, one_line, when
 from daily import behind, trouble
 from kakao_db import ids, lit
-from messages import COLUMNS, EVERY, LEFT, UNSENT, WRITTEN
+from messages import COLUMNS, EVERY, LEFT, REACTED, UNSENT, WRITTEN
 
 # what is shown of a message without text; 26 is an answer to another one
 WORDLESS = {**kakao_db.KINDS, **dict.fromkeys((6, 12, 20, 25, 26), "emoticon")}
@@ -93,11 +93,15 @@ def condition(a, words, texts, names, rooms):
         said += here
         named += [sender] if a.room else [sender, room]
     says = f"coalesce({' OR '.join(said) or '1'},0)"
-    where.append(f"({' OR '.join([says, *(named if a.kind or a.room or a.since else [])])})")
+    where.append(f"({' OR '.join([says, *(named if a.kind or a.room or a.since or a.reacted else [])])})")
     if a.room:
         where.append(f"chatId IN {rooms_meant(rooms, a.room)}")
     if a.kind:
         where.append(f"type%{kakao_db.DELETED} IN {ids(t for t, k in kakao_db.KINDS.items() if k == a.kind)}")
+    if a.reacted:
+        where.append(REACTED)
+    if a.mine:
+        where.append(f"authorId={int(a.mine)}")
     if a.since:
         where.append(f"sentAt>={day(a.since)}")
     if a.until:
@@ -127,7 +131,7 @@ def beyond(db, a, words, texts, names, rooms, people, me, hits):
     title = ""
     anywhere = argparse.Namespace(**{**vars(a), "room": None})
     where, says, each = condition(anywhere, words, texts, names, rooms)
-    if a.room:
+    if a.room and not a.mine:
         chats = rooms_meant(rooms, a.room)
         others = f"chatId IN {chats} AND authorId<>{int(me)} AND {WRITTEN}"
         who = [r["who"] for r in db.query(f"SELECT DISTINCT authorId who FROM {EVERY} WHERE {others} LIMIT 2;")]
@@ -204,15 +208,15 @@ def excerpt(texts, key, ways):
     return f" (shows {thing})" if thing else f': "{one_line(piece(texts.rows[key][0], at, 60))}"'
 
 
-def attached(store, texts, m, words, mark):
+def attached(store, texts, m, words, mark, tried):
     """Print where the photos or files of one message are, and what they say about the words. Returns how many are here."""
     here, missing = [], Counter()
     items = store.all("SELECT * FROM items WHERE chat_id=? AND log_id=? ORDER BY idx", m["chat"], m["log"])
     for r in items:
         if r["status"] != "saved":
-            missing["not saved"] += 1
+            missing["not saved", tried or r["late"] >= archive.LATE_TRIES] += 1
         elif not os.path.exists(os.path.join(HOME, r["path"])):
-            missing["deleted from the archive"] += 1
+            missing["deleted from the archive", tried] += 1
         else:
             said = [text for text in (excerpt(texts, (m["chat"], m["log"], r["idx"]), ways) for ways in words) if text]
             here.append((len(said), r["path"], said[0] if said else ""))
@@ -223,23 +227,21 @@ def attached(store, texts, m, words, mark):
         print(f"    {mark}saved: {path if one_line(path) == path else repr(path)}{said}")
     if len(fit) > 4:
         print(f"    ... and {len(fit) - 4} more next to it")
-    for state, n in missing.items() if items else [("not saved", 1)]:
+    for (state, asked), n in missing.items() if items else [(("not saved", tried), 1)]:
         what = f"{n} more of this message" if here else kakao_db.KINDS[m["type"]]
-        print(f"    {mark}{what}: {where_else(m, state)}")
+        print(f"    {mark}{what}: {where_else(m, state, asked)}")
     return len(here)
 
 
-def where_else(m, state):
-    """Where a photo or file that is not in the archive can be had, and until when."""
+def where_else(m, state, tried):
+    """Where a photo or file that is not in the archive can be had, and until when. `tried`: its key was of no use."""
     if m["gone"] or m["deleted"]:
         return state
     now, form = time.time(), "%m-%d %H:%M"
-    served, in_app = m["at"] + archive.SERVED[kakao_db.KINDS[m["type"]]], m["at"] + archive.IN_APP
-    if state == "not saved" and served > now:
-        state += f" yet; the same search with --get fetches it, until {when(served, form)}"
+    in_app = m["at"] + archive.IN_APP
+    if state == "not saved" and not tried and m["at"] + archive.REACH > now:
+        return f"{state} yet; the same search with --get fetches it, until {when(m['at'] + archive.REACH, form)}"
     if in_app > now:
-        if served <= now:
-            state += " and too late to fetch it here"
         return f"{state}; the KakaoTalk app still has it until {when(in_app, form)}"
     return state + "; KakaoTalk does not give it out any more"
 
@@ -321,7 +323,8 @@ def beside(h, near, told=()):
 
 
 def fetch_now(db, config, store, names, rooms, shown, near):
-    """`--get`: what the messages that will be shown have with them. Returns why some did not come."""
+    """`--get`: what the messages that will be shown have with them. Returns why some did not come, and whether it was
+    tried."""
     pairs_of = [beside(h, near) for h in shown]
     wanted = {(m["chat"], m["log"]) for own, close in pairs_of for m in own or close if not (m["gone"] or m["deleted"])}
     try:
@@ -329,17 +332,30 @@ def fetch_now(db, config, store, names, rooms, shown, near):
             errors = archive.get(db, config, store, names, rooms, wanted)
             with contextlib.suppress(Problem, OSError, subprocess.SubprocessError):  # they are here all the same
                 reading.read_new(store)
-        return errors
+        return errors, True
     except Problem as e:  # the first `sync` can take an hour: what was found is shown all the same
         here = {(r["chat_id"], r["log_id"]) for r in store.all("SELECT * FROM items WHERE status='saved'")}
-        served = {
-            (m["chat"], m["log"])
-            for own, close in pairs_of
-            for m in own or close
-            if m["at"] + archive.SERVED[kakao_db.KINDS[m["type"]]] > time.time()
-        }
-        left = len((wanted & served) - here)
-        return {f"{e}. Search again when that is over": left} if left else {}
+        old = {(m["chat"], m["log"]) for m in near if m["at"] + archive.REACH <= time.time()}
+        left = len(wanted - old - here)
+        return {f"{e}. Search again when that is over": left} if left else {}, False
+
+
+def whole_now(db, store, names, rooms, shown):
+    """`--full` and `--get`: the rest of the long texts that will be shown."""
+    if not shown:
+        return
+    which = f"(chatId,logId) IN (VALUES {pairs((m['chat'], m['log']) for m in shown)})"
+    saved = archive.get_whole(db, store, which, asked=True)
+    if saved:
+        messages.remember(store, [r for r in rooms if r.id in {chat for chat, _ in saved}], names)
+        for m in shown:
+            if text := store.all("SELECT text FROM whole WHERE chatId=? AND logId=?", m["chat"], m["log"]):
+                m["text"] = text[0]["text"] or m["text"]
+
+
+def is_cut(m):
+    """Whether this is only the beginning: KakaoTalk keeps 4,000 letters, and counts an emoji as two."""
+    return m["type"] == 1 and len((m["text"] or "").encode("utf-16-le", "replace")) // 2 in (3999, 4000)
 
 
 # ---- the command -----------------------------------------------------------------------------------------------------
@@ -348,8 +364,8 @@ def fetch_now(db, config, store, names, rooms, shown, near):
 def cmd_search(a):
     config = archive.load()
     words = words_in(a.words)
-    if not (words or a.room or a.kind or a.since):
-        raise Problem("say what to look for: words, or at least --room, --kind or --since")
+    if not (words or a.room or a.kind or a.since or a.reacted):
+        raise Problem("say what to look for: words, or at least --room, --kind, --since or --reacted")
     trouble()
     every = [v for ways in words for v in ways]
     limit = a.limit or (3 if a.around else 10)
@@ -361,6 +377,7 @@ def cmd_search(a):
         rooms += [r._replace(gone=None) if why else r for r in messages.gone_rooms(store, rooms)]
         names = {**names, **known} if why else {**known, **names}
         people = labels(names, 12)
+        a.mine = a.mine and me
         texts.alike = {tuple(ways): looks.alike(db, ways) for ways in words}
         where, says, each = condition(a, words, texts, names, rooms)
         saying, named, lost, hits = find(db, " AND ".join([where, *each]), says, limit)
@@ -379,7 +396,9 @@ def cmd_search(a):
                 f"WHERE type%{kakao_db.DELETED} IN {ids(kakao_db.KINDS)} AND {LEFT} AND EXISTS "
                 "(SELECT 1 FROM h WHERE c=chatId AND t BETWEEN sentAt-300 AND sentAt+300) ORDER BY sentAt,logId;"
             )
-        errors = fetch_now(db, config, store, names, rooms, hits + more, near) if a.get and not why else {}
+        errors, tried = {}, False
+        if a.get and not why:
+            errors, tried = fetch_now(db, config, store, names, rooms, hits + more, near)
         for h in hits if a.around else []:
             for sign, order in (("<", "DESC"), (">", "ASC")):
                 around.setdefault((h["chat"], h["log"]), []).extend(
@@ -388,6 +407,12 @@ def cmd_search(a):
                         f"AND {WRITTEN} AND {LEFT} ORDER BY logId {order} LIMIT {int(a.around)};"
                     )
                 )
+        printed = [*hits, *more, *then, *(m for block in around.values() for m in block)]
+        if (a.full or a.get) and not why:
+            whole_now(db, store, names, rooms, [m for m in printed if is_cut(m)])
+        reacted = {}
+        with contextlib.suppress(Problem):  # a KakaoTalk that keeps them in another way can be searched all the same
+            reacted = messages.reactions(db, {(m["chat"], m["log"]) for m in printed})
         late = "" if why else behind(newest)
         oldest, missing = 0, []
         if not hits or a.since or a.until:
@@ -418,6 +443,11 @@ def cmd_search(a):
     def sender(m):
         return "me" if m["who"] == me else people.get(m["who"]) or "?"
 
+    def emoji(m):
+        here = reacted.get((m["chat"], m["log"]), {})
+        each = [f"{name} {n}" for name, n in sorted(here.items(), key=lambda r: -r[1])]
+        return f" [reactions: {', '.join(each[:6])}{', …' if len(each) > 6 else ''}]" if each else ""
+
     def line(m, mark=""):
         room, where = room_of.get(m["chat"]), shown.get(m["chat"], "?")
         # not in the chat with one person: there the room already says who it was
@@ -426,9 +456,14 @@ def cmd_search(a):
         text = one_line(m["text"]) or WORDLESS.get(m["type"], "")
         if not a.full:
             text = snippet(text, every, 60 if a.around else 80)
-        marks = {"not sent": m["log"] == UNSENT, "deleted": m["deleted"], "only in the archive": m["gone"] and not why}
+        marks = {
+            "not sent": m["log"] == UNSENT,
+            "deleted": m["deleted"],
+            "only in the archive": m["gone"] and not why,
+            "only the beginning: the rest cannot be had here": a.full and is_cut(m),
+        }
         state = ", ".join(mark for mark, true in marks.items() if true)
-        print(f"{mark}{when(m['at'])} {where}: {text}{f' ({state})' if state else ''}")
+        print(f"{mark}{when(m['at'])} {where}: {text}{f' ({state})' if state else ''}{emoji(m)}")
 
     def photos(h):
         """Those of a hit itself, or else the closest two in time. Returns how many files are here."""
@@ -438,7 +473,7 @@ def cmd_search(a):
             told.add((m["chat"], m["log"]))
             state = " (deleted)" if m["deleted"] else ""
             mark = "" if own else f"near it, {when(m['at'], '%H:%M')} {sender(m)}{state}: "
-            n += attached(store, texts, m, words, mark)
+            n += attached(store, texts, m, words, mark, tried)
         return n
 
     found = {(h["chat"], h["log"]) for h in hits}

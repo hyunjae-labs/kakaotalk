@@ -1,7 +1,7 @@
 """The archive on this Mac: which rooms and kinds are kept, and the photos, videos, files and voice messages themselves
 (for the messages see messages.py).
 
-KakaoTalk's database only holds an address for these. The address stops working 3 days (photo, video) or 14 days (file,
+KakaoTalk's database only holds an address and a key for these. The address stops working 3 days (photo, video) or 14 days (file,
 voice) after sending, so `sync` has to run at least every other day. What was saved stays until the user deletes it.
 """
 
@@ -12,10 +12,13 @@ import ctypes
 import fcntl
 import glob
 import hashlib
+import http.client
 import json
 import os
+import re
 import shutil
 import sqlite3
+import tempfile
 import threading
 import time
 import unicodedata
@@ -32,10 +35,18 @@ from kakao_db import KINDS
 
 DAY = 86400
 SERVED = {"photo": 3 * DAY, "video": 3 * DAY, "file": 14 * DAY, "voice": 14 * DAY}  # how long the address of one works
-IN_APP = 14 * DAY  # how long the KakaoTalk app can show any of them: it gets a fresh address, this program cannot
-LOOK_BACK = 15 * DAY  # a little more than the longest of these
+IN_APP = 14 * DAY  # how long the KakaoTalk app can show any of them
+# Where the app itself gets them, by the key in the message, without a signature that ends. This worked for all that were sent
+# up to 20.8 days before, and for none from 21 days on. Nobody promised it, so it only comes after the address.
+KEYED = "https://kage.talk.kakao.com/dn/"
+REACH = 20 * DAY
+LATE_TRIES = (
+    3  # how often it is asked if it does not answer: the user has to hear of it while the app still has the photo
+)
+LOOK_BACK = 21 * DAY  # a little more than the longest of these
 KEEP_FREE = int(float(os.environ.get("KAKAOTALK_PLUGIN_KEEP_FREE_GB") or 20) * 1e9)
 MOST = 2 * 10**9  # bytes of one item: KakaoTalk itself takes 1 GB at most
+LONGEST = 2 * 10**6  # bytes of one text
 FOLDERS = {"photo": "photos", "video": "videos", "file": "files", "voice": "voice"}
 
 # ---- what is kept ----------------------------------------------------------------------------------------------------
@@ -151,6 +162,12 @@ def words(text):
     return (text or "").encode(errors="replace").decode()
 
 
+def key_of(text):
+    """The key of something at KakaoTalk's server, "" if it is not one."""
+    key = words(text)
+    return key if re.fullmatch(r"[\w-]+(?:/[\w-][\w.-]*){1,5}", key, re.A) else ""
+
+
 def parts(message_type, attachment):
     """What a message offers for download: several photos for a bundle, the better quality for a video. An attachment
     that KakaoTalk would not make raises an error of some kind: in an open chat a stranger can send anything."""
@@ -158,16 +175,21 @@ def parts(message_type, attachment):
     if a.get("imageUrls"):
         if len(a["imageUrls"]) > 100:  # KakaoTalk puts 30 photos into one message at most
             raise ValueError("too many photos for one message")
-        sizes, sums = a.get("sl") or [], a.get("csl") or []
+        sizes, sums, keys = (a.get(name) or [] for name in ("sl", "csl", "kl"))
         found = [
-            (url, sizes[i] if i < len(sizes) else 0, sums[i] if i < len(sums) else "")
+            (
+                url,
+                sizes[i] if i < len(sizes) else 0,
+                sums[i] if i < len(sums) else "",
+                keys[i] if i < len(keys) else "",
+            )
             for i, url in enumerate(a["imageUrls"])
         ]
     elif a.get("urlh"):
-        found = [(a["urlh"], a.get("sh"), a.get("csh"))]
+        found = [(a["urlh"], a.get("sh"), a.get("csh"), a.get("tkh"))]
     else:
-        found = [(a["url"], a.get("s") or a.get("size"), a.get("cs"))]
-    if not all(from_kakao(url) for url, _, _ in found):
+        found = [(a["url"], a.get("s") or a.get("size"), a.get("cs"), a.get("k") or a.get("tk"))]
+    if not all(from_kakao(url) for url, *_ in found):
         raise ValueError("an address that is not one of KakaoTalk's")
     return [
         {
@@ -175,17 +197,23 @@ def parts(message_type, attachment):
             "url": url,
             "size": sensible(size, MOST),
             "sha1": words(total).lower(),
+            "key": key_of(key),
             # some of KakaoTalk's own addresses are good until the year 2080
             "expires": sensible(urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get("expires", [0])[0], 10**11),
             "name": words(a.get("name")) if message_type == 18 else "",
         }
-        for i, (url, size, total) in enumerate(found)
+        for i, (url, size, total, key) in enumerate(found)
     ]
 
 
 def deadline(item):
     """When the address of an item stops working. Most addresses say it themselves."""
     return item["expires"] or item["sent_at"] + SERVED[item["kind"]]
+
+
+def key_works(item, now):
+    """Whether it is worth asking for an item by its key, when its address has expired."""
+    return bool(item["key"]) and item["sent_at"] + REACH > now and item["late"] < LATE_TRIES
 
 
 class Store:
@@ -198,13 +226,15 @@ class Store:
         self.db.row_factory = sqlite3.Row
         # status: saved, failed (tried again next time), missed (its deadline passed while it was being kept),
         # before (it expired while the user did not keep it), saving (for the moment in which the file gets its name)
+        # late: how often its key was tried after the address had expired; LATE_TRIES: that is of no use any more
         # told: the user has heard that it was missed; the same for each place where messages are missing
         # messages: its columns are called as in KakaoTalk's own table, so that one condition fits both
+        # whole: the long texts, of which KakaoTalk keeps only the beginning. tries: how often one was not to be had
         self.db.executescript(
             """CREATE TABLE IF NOT EXISTS items(chat_id INTEGER, log_id INTEGER, idx INTEGER, kind TEXT, room TEXT,
                  room_kind TEXT, who INTEGER, sender TEXT, sent_at INTEGER, name TEXT, status TEXT, path TEXT,
                  size INTEGER, sha1 TEXT, expires INTEGER, tries INTEGER DEFAULT 0, error TEXT, told INTEGER DEFAULT 0,
-                 PRIMARY KEY(chat_id, log_id, idx));
+                 late INTEGER DEFAULT 0, PRIMARY KEY(chat_id, log_id, idx));
                CREATE INDEX IF NOT EXISTS items_time ON items(sent_at);
                CREATE TABLE IF NOT EXISTS runs(started INTEGER, auto INTEGER, newest INTEGER, saved INTEGER,
                  failed INTEGER, missed INTEGER, note TEXT);
@@ -214,9 +244,17 @@ class Store:
                  PRIMARY KEY(chat_id, log_id));
                CREATE TABLE IF NOT EXISTS messages(chatId INTEGER, logId INTEGER, type INTEGER, authorId INTEGER,
                  sentAt INTEGER, message TEXT, prevId INTEGER, PRIMARY KEY(chatId, logId)) WITHOUT ROWID;
+               CREATE TABLE IF NOT EXISTS whole(chatId INTEGER, logId INTEGER, text TEXT, tries INTEGER,
+                 PRIMARY KEY(chatId, logId)) WITHOUT ROWID;
+               CREATE TABLE IF NOT EXISTS reactions(chatId INTEGER, logId INTEGER, type INTEGER, content TEXT,
+                 PRIMARY KEY(chatId, logId, type)) WITHOUT ROWID;
                CREATE TABLE IF NOT EXISTS rooms(chatId INTEGER PRIMARY KEY, kind TEXT, name TEXT);
                CREATE TABLE IF NOT EXISTS people(userId INTEGER PRIMARY KEY, name TEXT);"""
         )
+
+        if "late" not in {r["name"] for r in self.all("PRAGMA table_info(items)")}:  # an archive from before 0.4
+            with contextlib.suppress(sqlite3.OperationalError):  # another command was faster
+                self.db.execute("ALTER TABLE items ADD COLUMN late INTEGER DEFAULT 0")
 
     def all(self, sql, *values):
         return self.db.execute(sql, values).fetchall()
@@ -246,6 +284,7 @@ class Store:
         with self.db:
             for table, column in (
                 ("items", "chat_id"), ("texts", "chat_id"), ("gaps", "chat_id"), ("messages", "chatId"), ("rooms", "chatId"),
+                ("whole", "chatId"), ("reactions", "chatId"),
             ):  # fmt: skip
                 self.db.execute(f"DELETE FROM {table} WHERE {column}=?", (chat,))
             self.db.execute("DELETE FROM people WHERE userId NOT IN (SELECT authorId FROM messages)")
@@ -293,10 +332,10 @@ class Store:
             )
 
     def put(self, item, **more):
-        row = {**item, **more}
+        row = {"late": 0, **item, **more}
         columns = [
             "chat_id", "log_id", "idx", "kind", "room", "room_kind", "who", "sender", "sent_at", "name", "status", "path",
-            "size", "sha1", "expires", "tries", "error",
+            "size", "sha1", "expires", "tries", "error", "late",
         ]  # fmt: skip
         with self.db:
             self.db.execute(
@@ -401,6 +440,10 @@ def place(store, item, head):
 
 class Gone(Exception):
     """The address does not work, and will not if it is asked again right away."""
+
+
+class Waits(Gone):
+    """It was not asked for, because others like it did not come."""
 
 
 class Full(Exception):
@@ -550,13 +593,14 @@ def read(db, config, store, since, names, chosen, only=None):
         source = m["who"] if room.kind == "open" else m["log"]
         understood.append((kind, source, bool(found)))
         if not found and room.kind != "open":  # it counts as one that cannot be fetched: so the user will hear of it
-            found = [{"idx": 0, "url": "", "size": 0, "sha1": "", "expires": 0, "name": ""}]
+            found = [{"idx": 0, "url": "", "size": 0, "sha1": "", "key": "", "expires": 0, "name": ""}]
         for part in found:
             old = known.get((m["chat"], m["log"], part["idx"]))
             items.append({
                 **part, "chat_id": m["chat"], "log_id": m["log"], "kind": kind, "room": room.name, "room_kind": room.kind,
                 "who": m["who"], "sender": names.get(m["who"], ""), "sent_at": m["at"], "source": source,
                 "old": old["status"] if old else "", "tries": old["tries"] if old else 0,
+                "late": old["late"] if old else 0,
                 "tmp": os.path.join(HOME, FOLDERS[kind], f".part-{m['chat']}-{m['log']}-{part['idx']}"),
             })  # fmt: skip
     return items, understood
@@ -583,15 +627,20 @@ def put_away(store, item, size, total, head):
 
 def get(db, config, store, names, rooms, wanted):
     """Fetch the photos and files of these messages now, whatever is chosen to be kept. Returns why some did not come.
-    The caller holds `only_one()`."""
+    What a run was too late for can still be had by its key. The caller holds `only_one()`."""
     store.recover()
-    chosen, since = {r.id: r for r in rooms}, int(time.time()) - LOOK_BACK
+    chosen, since = {r.id: r for r in rooms}, int(time.time()) - REACH
     items, _ = read(db, config, store, since, names, chosen, wanted)
     errors = Counter()
     try:
         for item in items:
-            if item["old"] == "saved" or deadline(item) <= time.time():
+            if item["old"] == "saved":
                 continue
+            if deadline(item) <= time.time():
+                if not item["key"]:
+                    errors["its address has expired"] += 1
+                    continue
+                item["url"] = KEYED + item["key"]
             try:
                 put_away(store, {**item, "number": 1}, *fetch(item))
             except Full:
@@ -604,6 +653,48 @@ def get(db, config, store, names, rooms, wanted):
     here = {r["chat_id"] for r in store.all("SELECT DISTINCT chat_id FROM items WHERE status='saved'")}
     messages.remember(store, [r for r in rooms if r.id in here], names)
     return errors
+
+
+def get_whole(db, store, which, asked=False):
+    """Save the whole of the long texts among these messages (a condition in SQL) while they can be had: KakaoTalk keeps
+    only the beginning. What does not come is tried 5 times, or whenever the user has `asked`. Returns {(chat, number)}."""
+    begins = "substr(w.text,1,length(m.message)-2)=substr(m.message,1,length(m.message)-2)"
+    tried = "" if asked else " OR w.tries>=5"
+    rows = db.query(
+        f"SELECT {messages.FIELDS},attachment FROM NTChatMessage m WHERE type=1 AND sentAt>={int(time.time()) - REACH} AND "
+        f"length(CAST(message AS BLOB))>={messages.CUT} AND attachment LIKE '%\"path\"%' AND {which} AND NOT EXISTS (SELECT 1 "
+        f"FROM kept.whole w WHERE w.chatId=m.chatId AND w.logId=m.logId AND ({begins}{tried})) "
+        "ORDER BY logId DESC LIMIT 200;"  # somebody can send thousands that do not exist
+    )
+    saved = set()
+    with tempfile.TemporaryDirectory() as place:
+        for r in rows:
+            item = {"kind": "text", "tmp": os.path.join(place, "text")}
+            try:
+                a = json.loads(r["attachment"])
+                item.update(url=KEYED + key_of(a["k"]), size=sensible(a["s"], LONGEST), sha1=words(a.get("cs")).lower())
+                download(item)
+                with open(item["tmp"], encoding="utf-8", newline="") as f:
+                    text = f.read()
+                if not text.startswith(r["message"][:-2]):
+                    raise ValueError("it is another text")
+            except (OSError, http.client.HTTPException):  # the network: the next run will do
+                break
+            except Exception:
+                text = ""
+            with store.db:
+                store.db.execute(
+                    "INSERT INTO whole VALUES(?,?,?,?) ON CONFLICT(chatId,logId) DO UPDATE SET text=excluded.text,"
+                    "tries=excluded.tries+(CASE excluded.text WHEN '' THEN tries ELSE 0 END)",
+                    (r["chatId"], r["logId"], text, int(not text)),
+                )
+                if text:  # without automatic saving nothing else keeps its message
+                    store.db.execute(
+                        f"INSERT OR IGNORE INTO messages({messages.FIELDS}) VALUES(:{messages.FIELDS.replace(',', ',:')})",
+                        r,
+                    )
+                    saved.add((r["chatId"], r["logId"]))
+    return saved
 
 
 def sync(auto=False, say=print, workers=4, new=False):
@@ -630,6 +721,10 @@ def sync(auto=False, say=print, workers=4, new=False):
             note = "stopped: the disk is full" if full else one_line(f"the messages could not be kept: {e}")[:300]
         items, understood = read(db, config, store, since, names, chosen)
         newest, missing = kakao_db.newest(db), gaps(db, config, rooms)
+        with contextlib.suppress(Problem, sqlite3.Error):  # the messages themselves are what counts
+            texts = written_in(db, config, rooms)
+            messages.keep_reactions(db, store, texts)
+            get_whole(db, store, f"chatId IN {kakao_db.ids(texts)}")
     with store.db:
         store.db.execute("DELETE FROM gaps WHERE NOT told")  # it may have come in the meantime, or be too late
         places = [(g["chat"], g["log"]) for g in missing]
@@ -640,17 +735,22 @@ def sync(auto=False, say=print, workers=4, new=False):
     result = {k: {"live": 0, "have": 0, "saved": 0, "failed": 0, "missed": 0} for k in FOLDERS}
     todo, numbers = [], {}
 
+    def was_wanted(item):
+        return wanted_at(config, deadline(item), chosen[item["chat_id"]], item["kind"])
+
     def too_late(item):
-        was_kept = wanted_at(config, deadline(item), chosen[item["chat_id"]], item["kind"])
+        was_kept = was_wanted(item)
         result[item["kind"]]["missed"] += was_kept
         return "missed" if was_kept else "before"
 
     for i in items:
         count, alive = result[i["kind"]], deadline(i) > now
-        count["live"] += alive
+        # what expired before the user chose to keep it is left alone: only `--get` asks for that
+        by_key = not alive and i["old"] != "saved" and key_works(i, now) and was_wanted(i)
+        count["live"] += alive or by_key
         if i["old"] == "saved":
             count["have"] += alive
-        elif alive and not (new and i["old"]):
+        elif (alive or by_key) and not (new and i["old"]):
             same = (i["chat_id"], i["sender"], i["sent_at"] // 60)
             if same not in numbers:
                 numbers[same] = store.all(
@@ -659,28 +759,48 @@ def sync(auto=False, say=print, workers=4, new=False):
                     *same,
                 )[0]["n"]
             numbers[same] += 1
-            todo.append({**i, "number": numbers[same]})
+            todo.append(
+                {**i, "number": numbers[same], "by_key": by_key, **({"url": KEYED + i["key"]} if by_key else {})}
+            )
         elif not i["old"]:
             store.put(i, status=too_late(i))
 
     # What expires first goes first, but strangers wait. One of them could send thousands of addresses that never answer:
     # after 5 of those, what else they sent waits for the next run, and has its turn before those 5 then.
-    todo.sort(key=lambda i: (i["room_kind"] == "open" and 1 + i["tries"], deadline(i)))
-    failed = defaultdict(list)
+    # What needs its key comes after those whose address still works.
+    todo.sort(key=lambda i: (i["room_kind"] == "open" and 1 + i["tries"], i["by_key"], deadline(i)))
+    failed, silent = defaultdict(list), []
 
     def work(item):
         theirs = failed[item["source"]]
         if item["room_kind"] == "open" and len(theirs) >= 5:
-            raise Gone(f"not tried after 5 from the same person that failed: {theirs[-1]}")
+            raise Waits(f"not tried after 5 from the same person that failed: {theirs[-1]}")
+        if item["by_key"] and len(silent) >= 5:  # its server is closed or out of reach, and each would take a minute
+            raise ConnectionError(silent[-1])
         try:
             return fetch(item)
         except Full:  # not their fault
             raise
         except Exception as e:
+            if item["by_key"] and isinstance(e, (OSError, http.client.HTTPException)):
+                silent.append(str(e))
+                raise
             theirs.append(str(e))
             raise
 
-    done, told, bytes_saved, errors = 0, time.time(), 0, Counter()
+    def came_too_late(item, error, e):
+        """Its key did not help either. That is no fault of the run: before, nobody would have tried."""
+        known, late = item["old"] == "missed", item["late"]
+        if not isinstance(e, Waits):
+            late = LATE_TRIES if isinstance(e, Gone) else late + 1
+        if known:  # the user may have heard of it
+            store.set(item, late=late, error=error)
+            return
+        lost = late >= LATE_TRIES
+        result[item["kind"]]["missed"] += lost
+        store.put(item, status="missed" if lost else "failed", late=late, error=error)
+
+    done, told, bytes_saved, errors, in_time = 0, time.time(), 0, Counter(), 0
     pool = ThreadPoolExecutor(workers)
     try:
         jobs = {pool.submit(work, item): item for item in todo}
@@ -691,16 +811,20 @@ def sync(auto=False, say=print, workers=4, new=False):
                 put_away(store, item, size, total, head)
             except Full:
                 note = f"stopped: less than {KEEP_FREE / 1e9:.0f} GB are free on the disk"
-                result[item["kind"]]["failed"] += 1
-                store.put(item, status="failed", error="no space")
+                if item["old"] != "missed":
+                    result[item["kind"]]["failed"] += 1
+                    store.put(item, status="failed", error="no space")
             except Exception as e:
                 error = one_line(f"{type(e).__name__}: {e}")[:200]
+                if item["by_key"]:
+                    came_too_late(item, error, e)
+                    continue
                 errors[error] += 1
                 result[item["kind"]]["failed"] += 1
                 store.put(item, status="failed", error=error)
             else:
                 result[item["kind"]]["saved"] += 1
-                done, bytes_saved = done + 1, bytes_saved + size
+                done, bytes_saved, in_time = done + 1, bytes_saved + size, in_time + (not item["by_key"])
                 if time.time() - told > 20:
                     told = time.time()
                     say(f"... {done} of {len(todo)} saved, {bytes_saved / 1e6:.0f} MB")
@@ -712,10 +836,13 @@ def sync(auto=False, say=print, workers=4, new=False):
         remove_parts()
     messages.remember(store, chosen.values(), names)  # what was saved just now
 
+    waiting = {(i["chat_id"], i["log_id"], i["idx"]) for i in items if key_works(i, now)}
     for r in store.all("SELECT * FROM items WHERE status='failed'"):
         if r["chat_id"] not in chosen or not wants(config, chosen[r["chat_id"]], r["kind"]):
             store.drop(r)  # the user does not keep these any more, or has left the room
-        elif deadline(r) <= now or r["sent_at"] < since:  # or not looked at any more
+        elif r["sent_at"] < since:  # not looked at any more
+            store.set(r, status=too_late(r))
+        elif deadline(r) <= now and (r["chat_id"], r["log_id"], r["idx"]) not in waiting:
             store.set(r, status=too_late(r))
     strange = ", ".join(changed(understood))
     if strange and not note:
@@ -723,7 +850,7 @@ def sync(auto=False, say=print, workers=4, new=False):
             f"KakaoTalk has probably changed how it stores these: {strange} (none of the 5 newest has an address that "
             "can be used). They cannot be saved until this plugin is updated"
         )
-    if not note and not done and len({i["source"] for i in todo}) >= 3:
+    if not note and not in_time and len({i["source"] for i in todo if not i["by_key"]}) >= 3:
         note = f"nothing could be fetched: {errors.most_common(1)[0][0]}"
     if not new:
         total = {k: sum(r[k] for r in result.values()) for k in ("saved", "failed", "missed")}

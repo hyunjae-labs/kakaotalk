@@ -287,6 +287,7 @@ class Nothing:
             """CREATE TABLE NTChatMessage(chatId, logId, type, authorId, sentAt, message, prevId);
                CREATE TABLE NTChatRoom(chatId, type, linkId, chatName, directChatMemberUserId, displayMemberIds);
                CREATE TABLE NTChatMeta(chatId, type, content);
+               CREATE TABLE NTChatLogMeta(chatId, logId, type, content);
                CREATE TABLE NTOpenLink(linkId, linkName);
                CREATE TABLE NTUser(userId, linkId, friendNickName, displayName, nickName);"""
         )

@@ -9,8 +9,9 @@ sync                                 save everything new now
 forget ROOM                          leave a room out from now on, and delete all that was saved from it
 auto on [--at HH:MM] | off           the same by itself: every half hour, after every login and once a day
 search [WORD ...] [--room R] [--kind K] [--since DATE] [--until DATE] [--limit N] [--around N] [--full]
-       [--get]                       `--get`: fetch the photos and files of what is found
-                                     in messages, and in the text of saved photos and files; "A|B": either word or phrase
+       [--get] [--reacted] [--mine]  in messages, and in the text of saved photos and files; "A|B": either word or phrase.
+                                     `--get`: fetch the photos and files of what is found; `--full`: whole messages, also
+                                     the long ones; `--reacted`: with an emoji reaction; `--mine`: written by the user
 send ROOM [TEXT] [--file FILE ...] [--dry-run]
                                      send it (`-`: the text comes from the input), and check that it arrived
 status
@@ -45,7 +46,7 @@ from common import HOME, Problem, megabytes, when  # noqa: E402
 
 OFF = """
 Automatic saving is off, and stays off unless the user asks for it. If they have asked, `config` prints what to ask them
-first. Otherwise you may say in one sentence that it exists: photos cannot be fetched after 3 days, and leaving a room
+first. Otherwise you may say in one sentence that it exists: photos cannot be fetched after 20 days, and leaving a room
 deletes its messages, so on request this Mac keeps a copy of what is new."""
 
 # Printed at the moment when they have to be asked: in the instructions they were forgotten, or asked too early.
@@ -59,7 +60,7 @@ answered them already. Let them answer in their own words; do not make it a list
      "show me the rooms". If you cannot decide, say "all rooms".
 
   2. What should I keep? Messages can disappear from KakaoTalk, for example when you leave a room, so I keep a copy.
-     Photos and videos cannot be fetched after 3 days, files and voice messages after 14 days, so I save them before that,
+     Photos, videos, files and voice messages cannot be fetched any more some weeks later, so I save them before that,
      and read the text in them (only on this Mac) so that you can find them by it. I suggest all messages, photos, files
      and voice messages, and the videos of all rooms but open chats. Say "as you suggest", or only what you want different.
 
@@ -333,6 +334,8 @@ def main():
     c.add_argument("--around", type=int, default=0)
     c.add_argument("--full", action="store_true")
     c.add_argument("--get", action="store_true")
+    c.add_argument("--reacted", action="store_true")
+    c.add_argument("--mine", action="store_true")
     c.set_defaults(run=search.cmd_search)
     c = sub.add_parser("send")
     c.add_argument("room")

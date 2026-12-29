@@ -4,11 +4,13 @@ Two things have to be right here: **no photo may be lost without anybody noticin
 
 ## What KakaoTalk has on the Mac
 
-- One encrypted SQLite file holds every message the Mac received, also of rooms that were never opened there: of 254 rooms with something new in 90 days, each had its newest message. A text over 4,000 characters is cut.
+- One encrypted SQLite file holds every message the Mac received, also of rooms that were never opened there: of 254 rooms with something new in 90 days, each had its newest message. Of a text over 4,000 characters (an emoji counts as two) it has the beginning and a key for the rest, with its size and mostly its SHA-1.
 - After more than two days off, KakaoTalk receives only what was sent since the midnight that began the day before yesterday (so it was each of 14 times), and leaves a mark in every room that had more. The search and `status` say where messages are missing; the daily run tells the user that some are. After a new sign-in KakaoTalk also removed what it had of 658 channels (14,000 ads and notices), but nothing of other rooms.
 - A message that was deleted for everyone is only marked (16384 is added to its type). Of 3,619 such messages 3,601 still had their words; the others were emoticons, which never have any. Of one that was changed, only the new words are there.
 - Among the messages it also keeps notes of its own, in JSON: who came and left, what was changed, calls. They are not shown. They hold so many names and numbers that five or six of the first ten results for a name or the beginning of a number were such notes.
-- Of a photo or file it holds an address, not the thing. The address says when it ends (`expires`): 3 days after sending for photos and videos, 14 for files and voice messages (16,000 addresses of 400 days). After that the server answers 410. The app can show a photo for about 14 days.
+- Of a photo or file it holds an address, not the thing. The address says when it ends (`expires`): 3 days after sending for photos and videos, 14 for files and voice messages (16,000 addresses of 400 days). After that the server answers 410.
+- The message also has a key (`k`, `kl`, `tk`, `tkh`). By it `kage.talk.kakao.com`, a server that the app itself uses, gives out the same thing without a signature that ends, and without a sign-in: photos, videos, files, voice messages and long texts, all with the right size and, where there is one, the right SHA-1. The last that came was sent 20.8 days before; from 21.0 days on all answered 404. (`dn.talk.kakao.com` has only some of the long texts: those with `hfac` in their attachment are not there.)
+- Emoji reactions are in `NTChatLogMeta`, with how many there are of each: type 2 with the emoji and its name (17,000 messages), type 1 with a number for one of six (8,900, mostly older). Who reacted is not there; of a few it says what the user chose. Some versions of the app write only "이모티콘" as the name; the emoji's number tells which one it is.
 - The photos the app keeps for itself are encrypted in a way of their own. They are not used.
 
 ## Why it works like this
@@ -29,6 +31,10 @@ Two things have to be right here: **no photo may be lost without anybody noticin
 
 **Automatic saving is off until the user asks for it.** Most people only want to find something, and a program that stays on their Mac is theirs to decide. A photo is then fetched when it is asked for (`search --get`), as long as KakaoTalk gives it out.
 
+**The address first, the key when it has expired.** The address is what KakaoTalk puts into the message to be used, and says when it ends; the key works by a server nobody described. So nothing waits for the key, and a run uses it only for what it should have saved and was too late for. What had expired before the user chose to keep it is left to `--get`. If the key's server does not have something, it was missed. If it does not answer, it is asked again in the next two whole runs, and then it was missed too: the user has to hear of it while the app still has the photo. A server that is closed costs a run a few tries and does not count against it. It also made it unnecessary to work the app's window for old photos.
+
+**The rest of a long text is kept beside the message, not in it.** It is used only as long as it begins with the words that KakaoTalk has now, so a text that was changed is not shown with its old ending. What does not come is tried five times. Without automatic saving `--full` fetches it.
+
 **What is new is saved every half hour,** once it is on. When the user leaves a room, KakaoTalk deletes its messages (its own dialog says so), and with them the addresses of its photos: once a day would be too late for what came since. The text in a photo can be searched soon after it came, too. What cannot be fetched then waits for the daily run, or a file that never fits its checksum would be downloaded 48 times a day.
 
 **A search asks both.** `read_db.c` opens the archive next to KakaoTalk's file, and a message counts once: as KakaoTalk has it, or, if that does not have it any more, as the archive does. When KakaoTalk's file cannot be read (signed out, another Mac, a new format), the archive answers alone, and the first line says so. Which rooms are gone nobody knows then, so two of the same name are searched as one.
@@ -43,7 +49,7 @@ Two things have to be right here: **no photo may be lost without anybody noticin
 
 - One odd message must not stop the others. It counts as one that could not be fetched, so the user hears of it in the end; one in an open chat is only counted, because a stranger can send anything. When none of the five newest photos has an address that can be used, KakaoTalk has changed something, and no run counts as one that worked until the plugin knows it. The same goes for videos, files and voice messages, each for itself. This does happen: in June 2023 everything moved to another server within a week, and before that each kind had one of its own. (None of the 21,000 since then was odd.) A stranger in an open chat counts once, however much they send, so nobody can cause this alone.
 - A run in which nothing could be fetched did not work, whatever the program thinks. It is tried again soon.
-- What expired was missed only if it was being kept at that time, and still is. So `config.json` also has the choices of before, each with its date.
+- What expired and did not come by its key was missed only if it was being kept at that time, and still is. So `config.json` also has the choices of before, each with its date.
 - What the user has to know comes as a macOS notification, one in 20 hours at most, the most important first. A missed photo waits until it was told: the KakaoTalk app may still have it. What goes on being wrong is also the first line (`!`) of every search.
 - When the user signs in to KakaoTalk on another computer, it stays open here and receives nothing, and nothing in the file says so. After two days without any message the user is asked to look. (In a year of one busy account it was quiet that long twice.)
 
@@ -54,7 +60,7 @@ Everything in a chat was written by somebody else, open chats by strangers. So:
 - What was deleted is marked wherever it is shown, and Claude is told to say so. A photo is not fetched any more once its message was deleted.
 - What is printed stays on one line and cannot look like the program's own output. Rooms and people that would look the same are shown with their number, also when only a sign that nobody can see tells their names apart, and open chats are marked: anybody can call one like somebody's family room.
 - A search for what `엄마` sent also finds what `하준 엄마` sent. The result says whose names have the word in them, and whether any of it is by the one who is called just that.
-- Addresses and redirects are followed only to KakaoTalk's servers.
+- Addresses and redirects are followed only to KakaoTalk's servers. A key is only used if it looks like one, and what comes for a long text has to have its size and begin with the words of the message.
 - Somebody could send thousands of addresses that never answer, or of files that take long to read. So open chats come last in both. After five that failed, whatever else the same person sent waits for the next run, and after an hour of reading so does the rest.
 - Files get macOS's "downloaded from the internet" mark. A file called `CLAUDE.md` is saved under another name, and no name has a character that a shell would act on between double quotes.
 - A file of 100 KB can take many GB of memory when it is opened. What takes more than 1 GB, or some minutes, is saved but not read; the most that one of 300 real files took was 0.3 GB. (macOS does not enforce a limit set from outside, so the program that opens it is watched and ended.)
@@ -65,7 +71,7 @@ Read with macOS's Vision, on the Mac. Of the words a person could read, it found
 
 ## How it was checked
 
-- **Tests.** 383 of them run the real commands against a made-up KakaoTalk: a database encrypted like the real one, and a stand-in for the file server. They pass with the Python that comes with Apple's tools (3.9), with a newer one (3.13), and as a program for Intel. GitHub runs them on macOS 15 and 26.
+- **Tests.** 429 of them run the real commands against a made-up KakaoTalk: a database encrypted like the real one, and a stand-in for the file server. They pass with the Python that comes with Apple's tools (3.9), with a newer one (3.13), and as a program for Intel. GitHub runs them on macOS 15 and 26.
 - **Do the tests notice a mistake?** 443 small mistakes were put into the code, one at a time. The tests noticed all of them but one, which has a test now.
 - **A real account.** On a copy of 800,000 messages, 20 searches found the same messages, in the same order and with the same files, as an older version that read the file with SQLCipher itself. Everyday searches then showed what the made-up KakaoTalk of the tests did not have yet: KakaoTalk's own notes, and the marks where messages are missing.
 - **The real launchd.** The daily run was turned on, took over a new version, was killed and came back, and was taken away with nothing left of it. A small disk was filled to the last byte during a run: no half file stayed, and everything was saved once there was space again.

@@ -105,6 +105,7 @@ def fill(db, rooms, messages, people):
            CREATE TABLE NTChatRoom(chatId INTEGER PRIMARY KEY, type INTEGER, linkId INTEGER, chatName TEXT,
              directChatMemberUserId INTEGER, displayMemberIds BLOB);
            CREATE TABLE NTChatMeta(chatId INTEGER, type INTEGER, content TEXT);
+           CREATE TABLE NTChatLogMeta(chatId INTEGER, logId INTEGER, type INTEGER, content TEXT);
            CREATE TABLE NTOpenLink(linkId INTEGER, linkName TEXT);
            CREATE TABLE NTUser(userId INTEGER, linkId INTEGER, friendNickName TEXT, displayName TEXT, nickName TEXT);"""
     )

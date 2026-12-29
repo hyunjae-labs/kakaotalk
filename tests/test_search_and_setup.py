@@ -634,12 +634,10 @@ def test_what_sync_still_gets_is_told(kakao, ready, run):
     ready()
     assert ": not saved yet; the same search with --get fetches it, until " in said("--room", "민수")
     assert ": not saved yet; the same search with --get fetches it, until " in said("--kind", "file")
-    assert ": not saved and too late to fetch it here; the KakaoTalk app still has it until" in said(
-        "--room", "가족", "--kind", "photo"
-    )
+    assert ": not saved yet; the same search with --get fetches it, until " in said("--room", "가족", "--kind", "photo")
     shown = said("--kind", "video")
     assert ": not saved yet; the same search with --get fetches it, until " in shown
-    assert shown.count("; the KakaoTalk app still has it until ") == 1
+    assert "KakaoTalk app" not in shown, "nobody has to look for it there"
     assert said("--room", "#107").endswith(": not saved; KakaoTalk does not give it out any more")
     run("sync")
     assert said("--room", "민수").startswith("saved: ")
@@ -679,7 +677,7 @@ def test_what_is_found_is_shown_while_a_sync_is_running(kakao, ready, run, monke
     ready()
     run("sync")
     kakao.media(101, 2, PNG + b"new", ago=50)
-    kakao.media(101, 2, PNG + b"too late", ago=4 * DAY)
+    kakao.media(101, 2, PNG + b"too late", ago=21 * DAY)
     kakao.write()
     monkeypatch.setattr(archive.time, "sleep", lambda seconds: None)
     with archive.only_one():

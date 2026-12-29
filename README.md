@@ -12,7 +12,9 @@ Ask Claude for "the account number Mum sent" or "the receipt someone posted in t
 - **It sends messages too.** Say "tell Minsu I am 10 minutes late", and it sends that and checks that it arrived. Photos and files too. The chat is opened for a moment, so it is marked as read. The first time, macOS asks once for Accessibility.
 - **It knows an address when it sees one.** Hardly anyone writes "address" next to an address. Ask for one, or for an account or phone number, and what looks like it is found.
 - **Text in photos and files counts.** Receipts, screenshots, PDFs and Word documents are read by macOS on your Mac. A thing in a photo, such as a pizza, can sometimes be found too.
-- **It stays after the deadline.** KakaoTalk's servers stop serving photos and videos after 3 days, files and voice messages after 14. They are saved before that.
+- **It stays after the deadline.** The address of a photo or video works for 3 days, that of a file or voice message for 14. They are saved before that. If your Mac was off, they can mostly still be fetched until 20 days after they were sent.
+- **Long texts are whole.** KakaoTalk on the Mac keeps only the first 4,000 letters of a message. The rest is fetched too, and its words can be searched.
+- **Emoji reactions count.** Ask "what did people react to?" or "did anyone put a heart on what I wrote?". Who it was, KakaoTalk does not note on the Mac.
 - **Messages stay too.** What KakaoTalk drops from your Mac, for example when you leave a room, is still found. A message that somebody deleted for everyone is shown with what it said, and marked as deleted.
 - **Choose rooms in your own words**: "only the family and work rooms", "everything but open chats". If you cannot decide, "all rooms".
 - **What is saved is plain files**, named like `2026-12-21_1757_Family_Mum_1.jpg`, in folders by month.
@@ -47,7 +49,7 @@ You need macOS 13 or later, KakaoTalk for Mac, signed in, and Apple's command li
 
 ## What is kept
 
-| | KakaoTalk serves it for | Saved by default |
+| | Its address works for | Saved by default |
 |---|---|---|
 | Photos | 3 days | all rooms |
 | Videos | 3 days | all rooms but open chats |
@@ -56,14 +58,14 @@ You need macOS 13 or later, KakaoTalk for Mac, signed in, and Apple's command li
 | Messages | no limit, but they can disappear | all rooms |
 
 - What was saved stays until you delete it. When less than 20 GB would be left on the Mac, no more photos and files are saved, and you are told; messages go on.
-- The KakaoTalk app itself opens a photo for about two weeks, because it can ask for a new address. This tool cannot. If it ever misses something, it tells you until when you can still save it in the app.
+- If an address expired while your Mac was off, it asks the server that the app itself uses, until 20 days after sending. Nobody promised that this stays so, which is why saving does not wait for it. If that does not help either, it tells you, and until when you can still save it in the app.
 - After each start of the Mac, macOS asks once more whether it may access KakaoTalk's data. Ask Claude how to turn on Full Disk Access if you never want to be asked.
 
 ## Automatic saving (off at first)
 
 To turn it on, say "save my KakaoTalk automatically". Claude asks two things, which rooms and what to keep, and turns it on. Without it, everything can be searched all the same.
 
-What comes in KakaoTalk does not stay for ever. After 3 days its servers no longer give out a photo, and when you leave a room its messages are deleted. So this **copies them into a folder on your Mac before they are gone.**
+What comes in KakaoTalk does not stay for ever. A few weeks later its servers no longer give out a photo, and when you leave a room its messages are deleted. So this **copies them into a folder on your Mac before they are gone.**
 
 Messages keep coming, so one small program stays on your Mac, and every half hour it copies the messages, photos and files that came since. A photo you get at 2 is there by half past 2. In a month, when KakaoTalk does not open it any more, Claude still finds it.
 
@@ -80,7 +82,7 @@ Messages keep coming, so one small program stays on your Mac, and every half hou
 - **Only what KakaoTalk on this Mac has received** can be found or saved, so KakaoTalk has to be running there. After more than two days off, it receives only what was sent since the day before yesterday. You are told when messages are missing; the phone has them.
 - **Your data stays on the Mac.** The program sends your conversations nowhere, and photos are read on the Mac. But the messages Claude finds and the photos it opens become part of your conversation with Claude.
 - What is saved is not encrypted: messages, photos and the text read from them. The folder can be opened only by your user account.
-- Of a message over 4,000 characters only the beginning is there.
+- **Of a long text from more than 20 days ago** only the first 4,000 letters are there, unless the rest was saved in time.
 
 ## Remove
 
@@ -102,7 +104,7 @@ KakaoTalk for Mac keeps the text it received in an encrypted file, and only an a
 **Does it find what has just come in?**
 
 - **Messages: yes.** There is no index that has to catch up. Every search reads KakaoTalk's file anew, so a message is found seconds after KakaoTalk on the Mac has received it.
-- **Photos have to be fetched first.** Who sent one and when is known at once; the photo itself is fetched on the spot when you ask for it, up to 3 days after it was sent (14 for files and voice messages). With automatic saving on, you can see it after that too. The text in it can be searched from then on.
+- **Photos have to be fetched first.** Who sent one and when is known at once; the photo itself is fetched on the spot when you ask for it, up to 20 days after it was sent. With automatic saving on, you can see it after that too. The text in it can be searched from then on.
 
 The commands are in [SKILL.md](skills/kakaotalk/SKILL.md), the reasons and how it was checked in the [design notes](docs/DESIGN.md), and what changed in each version in the [changelog](CHANGELOG.md). The longer story is in a [blog post](https://hyunjae-labs.github.io/posts/kakaotalk/) (Korean).
 

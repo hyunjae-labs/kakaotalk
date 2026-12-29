@@ -116,7 +116,7 @@ def other_account():
 
 
 def trouble():
-    """Saving can stop without anyone noticing, and photos are lost after 3 days: one line if something is wrong with it."""
+    """Saving can stop without anyone noticing, and photos can be lost: one line if something is wrong with it."""
     wrong = what_is_wrong()
     if wrong:
         print(f"! {wrong}")
@@ -147,7 +147,7 @@ def what_is_wrong():
             f"Saving stops when less than {archive.KEEP_FREE / 1e9:.0f} GB would stay free: the user has to make room."
         )
     if quiet < time.time() - 36 * 3600:
-        return f"{none}, and photos are lost after 3 days. Run `sync`, then see `status`."
+        return f"{none}, and photos can be lost. Run `sync`, then see `status`."
     return ""
 
 
@@ -274,9 +274,16 @@ def report(done, auto):
     print(
         f"{done['rooms']} rooms, {new} saved, {megabytes(done['bytes'])}. KakaoTalk's newest message: {when(done['newest'])}"
     )
-    failed = store.all("SELECT error,count(*) n FROM items WHERE status='failed' GROUP BY 1 ORDER BY 2 DESC LIMIT 3")
+    failed = store.all(
+        "SELECT error,count(*) n FROM items WHERE status='failed' AND late=0 GROUP BY 1 ORDER BY 2 DESC LIMIT 3"
+    )
     for r in failed:
         print(f"  failed, tried again next time: {r['n']} x {r['error']}")
+    late = store.all("SELECT error,count(*) n FROM items WHERE status='failed' AND late>0")[0]
+    if late["n"]:
+        print(
+            f"  {late['n']} whose address has expired did not come by their key either, and are tried again: {late['error']}"
+        )
     untold = store.untold()
     if untold["missed"]:
         print(
@@ -385,9 +392,9 @@ def daily_time():
 
 def due():
     """Whether the chosen time has passed since the last run that worked, or something that could not be fetched then will
-    be gone before the next one. (After 9 tries it is not the network, and it has to wait like everything else.)"""
+    be gone before the next one, or only its key is left to try. (After 9 tries it is not the network, and it has to wait like everything else.)"""
     store = archive.Store()
-    failed = store.all("SELECT * FROM items WHERE status='failed' AND tries<9")
+    failed = store.all("SELECT * FROM items WHERE status='failed' AND tries<9 AND late=0")
     if any(archive.deadline(r) < time.time() + DAY for r in failed):
         return True
     now = datetime.datetime.fromtimestamp(time.time())

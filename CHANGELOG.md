@@ -2,6 +2,25 @@
 
 [한국어](CHANGELOG.ko.md)
 
+## [0.4.0] - 2026-12-29
+
+**Emoji reactions, the whole of long messages, and photos up to 20 days after they were sent.**
+
+- **Reactions:** the search shows which emoji a message got and how many, such as `[reactions: 사랑 2, 체크 1]`. Ask Claude what a room reacted to, or which of your own messages got a heart. Who reacted is not in KakaoTalk's data on the Mac.
+- **Long messages:** KakaoTalk for Mac keeps only the first 4,000 letters. The rest is fetched now, and words in it are found. Automatic saving does this by itself; otherwise ask to see the whole message.
+- **Photos, videos, files and voice messages** can be fetched until 20 days after they were sent, instead of 3 or 14. Automatic saving uses this for what it missed, for example while the Mac was off, and tries once more what it reported as missed in the last 20 days.
+
+No chat is opened for any of this, so nothing is marked as read.
+
+### Good to know
+
+- After the first 3 or 14 days this depends on a server of KakaoTalk's that may close at any time. So everything is still saved as early as possible.
+- What is older than 20 days and was not saved in time cannot be had here.
+
+### How to update
+
+`claude plugin marketplace update clauder`, then `claude plugin update kakaotalk@clauder`, and restart the open sessions.
+
 ## [0.3.1] - 2026-12-29
 
 **A message is sent only when it is certain which room is meant.**

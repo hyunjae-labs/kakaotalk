@@ -100,7 +100,7 @@ def test_a_clock_that_was_ahead_hides_nothing(turned_on, first_line):
     turned_on(ago=-9000)
     ran(-9000)
     assert archive.Store().worked()["started"] == 0 and daily.due()
-    assert first_line("rooms").startswith("! No run has worked, and photos are lost after 3 days")
+    assert first_line("rooms").startswith("! No run has worked, and photos can be lost")
     ran(1)
     assert "!" not in first_line("rooms")
     with archive.Store().db as db:

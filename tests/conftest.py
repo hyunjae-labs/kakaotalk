@@ -99,6 +99,7 @@ class Kakao:
     def __init__(self):
         self.sqlcipher = shutil.which("sqlcipher") or pytest.skip("needs sqlcipher")
         self.now, self.messages, self.files, self.asked = int(time.time()), [], {}, []
+        self.reactions = []  # (room, number, type, content)
         self.announces, self.sent = None, 0  # how much the server says is coming, and how much was taken from it
 
     def send(self, room, kind, text="", ago=60, by=MINSU, **attachment):
@@ -117,6 +118,20 @@ class Kakao:
         total = hashlib.sha1(content).hexdigest().upper()
         text = more.get("name", {3: "동영상", 5: "음성메시지"}.get(kind, "사진")).encode(errors="replace").decode()
         return self.send(room, kind, text, ago, by, **{"url": url, "s": len(content), "cs": total, **more})
+
+    def long(self, room, text, ago=60, by=MINSU, served=True, **more):
+        """A long text: KakaoTalk has 4,000 letters of it, and its server the rest."""
+        raw, key = text.encode(), f"a1/b2/c-{len(self.messages)}/t_d.txt"
+        if served:
+            self.files[archive.KEYED + key] = raw
+        about = {"path": f"/talkm/{key[3:]}", "k": key, "s": len(raw), "cs": hashlib.sha1(raw).hexdigest(), "sd": True}
+        return self.send(room, 1, text[:3999], ago, by, **{**about, **more})
+
+    def react(self, room, log, *names, kind=2, **older):
+        """What KakaoTalk notes of the reactions to a message: (name, how many, which one)."""
+        new = {"rx": [{"k": 2, "o": o, "c": n, "a": {"ko": name}} for name, n, o in names]}
+        said = json.dumps(new if kind == 2 else older["counts"], ensure_ascii=False, separators=(",", ":"))
+        self.reactions = [r for r in self.reactions if r[:3] != (room, log, kind)] + [(room, log, kind, said)]
 
     def file(self, account=ACCOUNT):
         """Where the database of an account is."""
@@ -164,6 +179,7 @@ class Kakao:
             "CREATE INDEX by_type ON NTChatMessage(chatId,type);",
             "CREATE TABLE NTChatRoom(chatId,type,linkId,chatName,directChatMemberUserId,displayMemberIds);",
             "CREATE TABLE NTChatMeta(chatId,type,content);",
+            "CREATE TABLE NTChatLogMeta(chatId INTEGER,logId INTEGER,type INTEGER,content TEXT);",
             "CREATE TABLE NTOpenLink(linkId,linkName);",
             "CREATE TABLE NTUser(userId,linkId,friendNickName,displayName,nickName);",
             row("NTUser", [ME, 0, "", "", "하나"]),
@@ -187,6 +203,7 @@ class Kakao:
                 sql.append(row("NTChatMessage", (room, 3, 0, 0, at, came, "", 1)))
             sql.append(row("NTChatMessage", (room, log, kind, by, at, text, attachment, before.get(room, 3))))
             before[room] = 1 if kind == 1999 else log
+        sql += [row("NTChatLogMeta", r) for r in self.reactions]
         self.sql(*sql, account=account)
         os.utime(self.file(account), (self.now - ago,) * 2)
 
