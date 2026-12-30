@@ -17,7 +17,7 @@ def window(kakao, ready, monkeypatch):
     kakao.titles = [(101, "민수😀", "안녕"), (102, "가족", "")]
     kakao.sent_to, kakao.arrives = [], 1
 
-    def window(*command, text="", seconds=90):
+    def window(*command, text="", seconds=90, arrived=None):
         if command[0] == "rooms":
             kakao.shown = [{"title": t, "last": m} for _, t, m in kakao.titles]
             return 0, json.dumps(kakao.shown + [{"title": f"방 {n}", "last": ""} for n in range(9)])
@@ -33,7 +33,8 @@ def window(kakao, ready, monkeypatch):
             if files:
                 kakao.send(room[0], 27, "사진 2장", ago=0, by=ME, imageUrls=["a"] * len(files))
         kakao.write()
-        return 0, "done"
+        kakao.closed = arrived()
+        return (0, "done") if kakao.closed else (3, "its chat was left open")
 
     kakao.refuses = ""
     monkeypatch.setattr(sending, "window", window)
@@ -55,6 +56,42 @@ def test_nothing_is_called_sent_that_kakaotalk_does_not_have(window, run):
     assert code == 1 and "NOT CONFIRMED" in out and "Sent" not in out
     window.arrives = 2
     assert "Sent 2 TIMES, tell the user" in run("send", "민수", "이제 출발")[1]
+
+
+def test_the_chat_is_closed_only_when_everything_has_arrived(window, run, tmp_path):
+    f = tmp_path / "약도.pdf"
+    f.write_text("x")
+    run("send", "가족", "여기야", "--file", str(f))
+    assert window.closed is True
+    window.arrives = 0
+    code, out, _ = run("send", "가족", "--file", str(f))
+    assert window.closed is False and code == 1 and "left open" in out
+
+
+def test_a_large_file_gets_more_time(tmp_path):
+    small, large = tmp_path / "a", tmp_path / "b"
+    small.write_text("x")
+    with open(large, "wb") as f:
+        f.truncate(200_000_000)
+    assert sending.longest([]) == 20 and sending.longest([small]) == 60 and sending.longest([small, large]) == 460
+
+
+def test_window_swift_is_told_to_close_only_after_the_upload(tmp_path, monkeypatch):
+    """A program in the place of window.swift notes what it is told."""
+    program = tmp_path / "window"
+    program.write_text(
+        "#!/usr/bin/python3\nimport sys\ni = sys.stdin.buffer\n"
+        "text = i.read(int(i.readline())).decode()\nprint('sent', flush=True)\n"
+        "last = i.readline().decode().strip()\nprint(repr(text), last or 'left open')\nsys.exit(0 if last else 3)\n"
+    )
+    program.chmod(0o755)
+    monkeypatch.setattr(sending, "compiled", lambda source: str(program))
+    assert sending.window("send", text="둘\n줄", arrived=lambda: True) == (0, "'둘\\n줄' close")
+    assert sending.window("send", text="", arrived=lambda: False) == (3, "'' left open")
+    program.write_text("#!/bin/sh\necho 'the room moved'\nexit 1\n")
+    assert sending.window("send", text="네", arrived=lambda: 1 / 0) == (1, "the room moved"), "nothing was sent"
+    program.write_text("#!/bin/sh\nexec sleep 20\n")
+    assert sending.window("send", text="네", seconds=0.5, arrived=lambda: 1 / 0)[0] == 3
 
 
 def test_a_try_sends_nothing(window, run):

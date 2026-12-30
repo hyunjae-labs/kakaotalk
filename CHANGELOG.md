@@ -2,6 +2,24 @@
 
 [한국어](CHANGELOG.ko.md)
 
+## [0.4.1] - 2026-12-30
+
+**A chat is closed only after everything in it has been sent.**
+
+### What was wrong
+
+After a file was sent, its chat was closed about two seconds later, even if the upload was still going on. KakaoTalk could then ask whether to close the chat while something is being sent.
+
+### How it is fixed
+
+- The chat stays open until KakaoTalk has the message and every file. Large files get more time, up to 15 minutes.
+- If that cannot be confirmed, the chat is left open and you are told, so you can look at it.
+- If KakaoTalk asks whether to close while something is being sent, the answer is to cancel, and it waits. This was tried with a stand-in window, not yet with KakaoTalk's own question.
+
+### How to update
+
+`claude plugin marketplace update clauder`, then `claude plugin update kakaotalk@clauder`, and restart the open sessions.
+
 ## [0.4.0] - 2026-12-29
 
 **Emoji reactions, the whole of long messages, and photos up to 20 days after they were sent.**

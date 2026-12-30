@@ -4,6 +4,9 @@
 //                                    open the room in that row of the list if it is still called so (`last`: others are too, so
 //                                    its last message has to be the same as well), and send the text from the input, then the
 //                                    files. NAME: what its window may be called instead of TITLE
+//                                    The input: a line with the length of the text in bytes, then the text. It says `sent` when
+//                                    KakaoTalk has taken everything, which is before an upload ends. The chat is closed only
+//                                    after the line `close`; when the input ends without it, the chat stays open
 // Exit code 0: done. 1: nothing was sent, and why. 3: something went wrong after the first part was sent.
 import AppKit
 import ApplicationServices
@@ -129,7 +132,13 @@ guard asked.count >= 7, asked[1] == "send", ["name", "last"].contains(asked[2]),
 }
 let byLast = asked[2] == "last", title = asked[4], last = asked[5], names = [title, asked[6]]
 let files = asked.dropFirst(7).map { URL(fileURLWithPath: $0) }
-let message = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""
+func bytes(_ most: Int, line: Bool = false) -> Data {
+    var got = Data(), one: UInt8 = 0
+    while got.count < most, read(0, &one, 1) == 1, !(line && one == 10) { got.append(one) }
+    return got
+}
+func inputLine() -> String { String(data: bytes(100, line: true), encoding: .utf8) ?? "" }
+let message = String(data: bytes(Int(inputLine()) ?? 0), encoding: .utf8) ?? ""
 
 let front = NSWorkspace.shared.frontmostApplication
 func returnKey() {
@@ -187,12 +196,40 @@ guard let chat = wait(sameNameOpen ? 3 : 8, for: { opened(waited: false) }) ?? o
 }
 let wasOpen = before.contains { CFEqual($0, chat) }
 
-func leave() {
-    if !wasOpen, let close = element(chat, "AXCloseButton") { press(close) }
+func back() {
     if let front, front.processIdentifier != kakao.processIdentifier { front.activate(options: []) }
 }
+let cancels = ["취소", "Cancel", "キャンセル"]
+/// Whether the window is open. While KakaoTalk is too busy to say so, it counts as open.
+func isThere(_ w: AXUIElement) -> Bool {
+    guard let now = attr(app, "AXWindows") as? [AXUIElement] else { return true }
+    return now.contains { CFEqual($0, w) }
+}
+/// Close the chat. While something is still being sent, KakaoTalk asks whether to close it all the same: that is always
+/// cancelled, because closing would stop the upload.
+func closed() -> Bool {
+    guard !wasOpen, isThere(chat) else { return true }
+    guard let close = element(chat, "AXCloseButton") else { return false }
+    let others = windows()
+    press(close)
+    func question() -> AXUIElement? {
+        children(chat).first { isRole($0, "AXSheet") } ?? windows().first { w in !others.contains { CFEqual($0, w) } }
+    }
+    _ = wait(2, for: { !isThere(chat) || question() != nil ? true : nil })
+    if let asks = question() {
+        let no = element(asks, "AXCancelButton") ?? all("AXButton", in: asks).first { cancels.contains(text($0, "AXTitle")) }
+        if let no { press(no) }
+        return false
+    }
+    return !isThere(chat)
+}
 func giveUp(_ why: String) -> Never {
-    leave()
+    if sentSomething {
+        back()
+        fail(why + ". Its chat was left open, because what was sent before that may still be on its way")
+    }
+    _ = closed()
+    back()
     fail(why)
 }
 
@@ -254,11 +291,11 @@ if !files.isEmpty {
             set(input, "AXValue", "" as CFString)
             giveUp("KakaoTalk did not take the file \(group[0].lastPathComponent)")
         }
-        let buttons = all("AXButton", in: question), cancel = ["취소", "Cancel", "キャンセル"]
+        let buttons = all("AXButton", in: question)
         let send = element(question, "AXDefaultButton")
-            ?? buttons.first { text($0, "AXTitle").contains(String(group.count)) && !cancel.contains(text($0, "AXTitle")) }
+            ?? buttons.first { text($0, "AXTitle").contains(String(group.count)) && !cancels.contains(text($0, "AXTitle")) }
         guard let send else {
-            buttons.first { cancel.contains(text($0, "AXTitle")) }.map { _ = press($0) }
+            buttons.first { cancels.contains(text($0, "AXTitle")) }.map { _ = press($0) }
             giveBack()
             giveUp("KakaoTalk asked something unexpected about the file, and it was cancelled")
         }
@@ -268,7 +305,18 @@ if !files.isEmpty {
         usleep(500_000)
     }
     giveBack()
-    usleep(1_500_000)  // the upload begins before the chat is closed
 }
-leave()
-print("done")
+
+// 4. The chat stays open until everything has arrived: only KakaoTalk's messages tell that, and sending.py looks there.
+back()
+print("sent")
+fflush(stdout)
+guard inputLine() == "close" else { fail("its chat was left open") }
+for _ in 0..<20 {
+    if closed() {
+        print("done")
+        exit(0)
+    }
+    sleep(3)
+}
+fail("its chat was left open, because KakaoTalk says that something is still being sent")

@@ -23,7 +23,7 @@ Two things have to be right here: **no photo may be lost without anybody noticin
 
 **An address is found without the word.** Of 680 messages with an address in them, 31 had the word `주소`. So a search for an address, an account or a phone number also finds what looks like one (`looks.py`); of about 40 such messages from a real account nearly all were one. And below the latest hit come the next two messages, because a correction seldom repeats the word.
 
-**Sending uses the window.** Nothing else can send without a sign-in of its own. `window.swift` does that; the plugin knows from the database which room is meant, and looks there whether the message arrived, because the window can say so when it did not.
+**Sending uses the window.** Nothing else can send without a sign-in of its own. `window.swift` does that; the plugin knows from the database which room is meant, and looks there whether the message arrived, because the window can say so when it did not. Closing a chat can stop an upload, so the window stays open until the database has the message and every file; if KakaoTalk asks about closing, that is cancelled.
 
 **No sqlcipher.** The usual tool for this file format comes from Homebrew. Most people do not have that, and on Intel Macs it builds for a long time. `read_db.c` lets the SQLite of macOS read the file through a layer that decrypts each page when it is asked for, so nothing readable is written to disk. The key is worked out each time from the account number and the Mac's hardware id.
 

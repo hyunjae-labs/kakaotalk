@@ -3,11 +3,13 @@ which room is meant, and looks there whether everything has arrived."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import plistlib
 import subprocess
 import sys
+import threading
 import time
 
 import archive
@@ -17,15 +19,36 @@ from common import Problem, compiled, one_line, when
 from daily import kakaotalk_runs
 
 
-def window(*command, text="", seconds=90):
-    """Run window.swift, which works KakaoTalk's window. Returns its exit code and what it says."""
-    try:
-        done = subprocess.run(
-            [compiled("window.swift"), *command], input=text, capture_output=True, text=True, timeout=seconds
-        )
-    except subprocess.TimeoutExpired:
+def window(*command, text="", seconds=90, arrived=None):
+    """Run window.swift, which works KakaoTalk's window. Returns its exit code and what it says. `arrived` is asked once
+    KakaoTalk has taken everything, and waits until it has been sent: only if it has, the chat is closed."""
+    with subprocess.Popen(
+        [compiled("window.swift"), *command], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    ) as runs:
+        slow = threading.Timer(seconds, runs.kill)
+        slow.start()
+        try:
+            body = text.encode()
+            with contextlib.suppress(BrokenPipeError):  # it has ended already, and says why
+                runs.stdin.write(b"%d\n" % len(body) + body)
+                runs.stdin.flush()
+            said = runs.stdout.readline().decode()
+            if said.strip() == "sent" and arrived:
+                slow.cancel()
+                close = arrived()
+                slow = threading.Timer(150, runs.kill)
+                slow.start()
+                said = ""
+                if close:
+                    with contextlib.suppress(BrokenPipeError):
+                        runs.stdin.write(b"close\n")
+                        runs.stdin.flush()
+            rest, errors = runs.communicate()
+        finally:
+            slow.cancel()
+    if runs.returncode < 0:
         return 3, "it took too long: something may lie over KakaoTalk"
-    return done.returncode, done.stdout.strip() or done.stderr.strip()
+    return runs.returncode, (said + rest.decode()).strip() or errors.decode().strip()
 
 
 def locked():
@@ -113,6 +136,11 @@ def written(config, room, after, me):
     return texts, sum(len(f.get("imageUrls") or [0]) for f in files)
 
 
+def longest(files):
+    """How many seconds to wait until everything has been sent: a minute, and more for large files."""
+    return min(900, 60 + 2 * sum(os.path.getsize(f) for f in files) // 1_000_000) if files else 20
+
+
 def cmd_send(a):
     text = (sys.stdin.read() if a.text == "-" else a.text or "").strip()
     files = [os.path.abspath(os.path.expanduser(f)) for f in a.file or []]
@@ -163,15 +191,24 @@ def cmd_send(a):
     chat = chats[fits[0]]
     how = ["last" if by_last else "name", str(fits[0]), chat["title"], chat["last"]]
     how.append(short(room, chat["title"], people) or chat["title"])
-    code, said = window("send", *how, *files, text=text, seconds=100 + 30 * len(files))
+
+    most = longest(files)
+
+    def arrived(most=most):
+        """KakaoTalk's own messages are what counts: it has a file there only when that is uploaded."""
+        for _ in range(most):
+            texts, n = written(config, room, after, me)
+            if (not text or one_line(text) in texts) and n >= len(files):
+                return True
+            time.sleep(1)
+        return False
+
+    code, said = window("send", *how, *files, text=text, seconds=100 + 30 * len(files), arrived=arrived)
     if code == 1:
         raise Problem(f"nothing was sent: {said}")
-    for _ in range(40 if files else 10):  # KakaoTalk's own messages are what counts; a file has to be uploaded first
-        texts, n = written(config, room, after, me)
-        if (not text or one_line(text) in texts) and n >= len(files):
-            break
-        time.sleep(1)
-    else:
+    whole = arrived(3)
+    texts, n = written(config, room, after, me)
+    if not whole:
         print(
             f"NOT CONFIRMED: KakaoTalk does not have all of it in {room.name}. Do not send it again before the user looked."
         )
@@ -180,4 +217,6 @@ def cmd_send(a):
     twice = f" {texts.count(one_line(text))} TIMES, tell the user" if texts.count(one_line(text)) > 1 else ""
     print(f"Sent{twice} to {room.name}, {when(time.time())}: {what}")
     print("Its chat was opened for this, so what was unread there is marked as read.")
+    if code:
+        print(f"All of it has arrived, but the window needs a look: {said}")
     return 0
