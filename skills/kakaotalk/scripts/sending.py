@@ -75,17 +75,20 @@ def open_again():
 
 
 OPEN = "오픈채팅"  # the word that the window puts before the name of an open chat, when KakaoTalk is in Korean
+TEAM = "팀채팅"  # and before the name of a team chat, which the database keeps as a normal room
 
 
 def short(room, title, people, rival=False):
-    """What follows the word before a name: `오픈채팅, …`, `나와의 채팅, …`. "" if this room is not called in that way. In
-    another language the word is not known, but it is not somebody's name: `영희, 민수` is a group, and never Minsu alone.
+    """What follows the word before a name: `오픈채팅, …`, `팀채팅, …`, `나와의 채팅, …`. "" if this room is not called in
+    that way. In another language the word is not known, but it is not somebody's name: `영희, 민수` is a group, and never Minsu alone.
     `rival`: whether it may be this room; for a group, KakaoTalk's database may lack the name that comes first."""
     first, _, rest = title.partition(", ")
     if kakao_db.ONESELF in (first, room.name):
         return rest if first == room.name else ""
     if first == OPEN:
         return rest if room.kind != "normal" else ""
+    if first == TEAM and TEAM not in people:
+        return rest if room.kind == "normal" else ""
     return rest if (room.kind != "normal" or rival) and kakao_db.plain(first) not in people else ""
 
 

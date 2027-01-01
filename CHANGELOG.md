@@ -2,6 +2,23 @@
 
 [한국어](CHANGELOG.ko.md)
 
+## [0.4.2] - 2027-01-01
+
+**Messages can be sent to team chats.**
+
+### What was wrong
+
+KakaoTalk's window puts the word `팀채팅` before the name of a team chat. The room was not recognized by its name then, and nothing was sent.
+
+### How it is fixed
+
+- A team chat is recognized by its name, and messages and files go there like to any other room.
+- If another room has the same name, the last message still has to tell which one is meant.
+
+### How to update
+
+`claude plugin marketplace update clauder`, then `claude plugin update kakaotalk@clauder`, and restart the open sessions.
+
 ## [0.4.1] - 2026-12-30
 
 **A chat is closed only after everything in it has been sent.**

@@ -152,6 +152,18 @@ def test_how_the_window_calls_a_room():
     assert one(Room(1, "normal", "엄마", 0), "", (1, "엄마, 아버지", "")) == [], "a room with somebody else in it"
 
 
+def test_the_window_puts_a_word_before_the_name_of_a_team_chat():
+    """In KakaoTalk's database it is a normal room, and the word is only in the window."""
+    cousins = Room(1, "normal", "사촌 모임", 0)
+    assert one(cousins, "", (1, "팀채팅, 사촌 모임", ""), (2, "사촌 모임 임원", "")) == [1]
+    assert one(cousins, "", (1, "영희, 사촌 모임", "")) == [], "a group of two people"
+    namesake = [("사촌 모임", "아니", "normal")]
+    assert one(cousins, "네", (2, "팀채팅, 사촌 모임", "아니"), others=namesake) == [], "the other one"
+    assert one(cousins, "네", (2, "팀채팅, 사촌 모임", "아니"), (1, "사촌 모임", "네"), others=namesake) == [1]
+    stranger = Room(1, "open", "사촌 모임", 0)
+    assert one(stranger, "", (2, "팀채팅, 사촌 모임", "")) == [], "an open chat is never called so"
+
+
 def test_a_namesake_is_not_taken_for_the_one_that_is_meant():
     minsu = Room(1, "normal", "민수", 0)
     assert one(minsu, "네", (2, "영희, 민수", "네")) == [], "a group, and Minsu is one of it"
