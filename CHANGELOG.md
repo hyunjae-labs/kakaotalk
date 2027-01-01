@@ -2,6 +2,23 @@
 
 [한국어](CHANGELOG.ko.md)
 
+## [0.4.3] - 2027-01-01
+
+**Messages can be sent to rooms where KakaoTalk shows a notice.**
+
+### What was wrong
+
+In some rooms KakaoTalk shows a notice, such as the one that someone who is not your friend invited you. It was taken for a text that you had not sent yet, and nothing was sent.
+
+### How it is fixed
+
+- Only the field that can be typed in is looked at now, so a notice no longer stops a message.
+- A text that you have really begun there is still left alone, and nothing is sent.
+
+### How to update
+
+`claude plugin marketplace update clauder`, then `claude plugin update kakaotalk@clauder`, and restart the open sessions.
+
 ## [0.4.2] - 2027-01-01
 
 **Messages can be sent to team chats.**

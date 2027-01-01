@@ -234,7 +234,13 @@ func giveUp(_ why: String) -> Never {
 }
 
 // 2. The text goes in as a whole, so its line breaks do not send it.
-guard let input = wait(4, for: { all("AXTextArea", in: chat).last { attr($0, "AXEnabled") as? Bool ?? true } }) else {
+/// The chat can show a notice in a text area too, such as the one about strangers in the room. Only the field can be changed.
+func isField(_ e: AXUIElement) -> Bool {
+    var can: DarwinBoolean = false
+    return attr(e, "AXEnabled") as? Bool ?? true
+        && AXUIElementIsAttributeSettable(e, "AXValue" as CFString, &can) == .success && can.boolValue
+}
+guard let input = wait(4, for: { all("AXTextArea", in: chat).last(where: isField) }) else {
     giveUp("this room takes no messages")
 }
 let left = text(input, "AXValue")
